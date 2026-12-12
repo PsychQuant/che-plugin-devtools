@@ -110,12 +110,16 @@ cp "$SKILL_DIR/templates/Entitlements.plist" "$TARGET/Sources/$TARGET_NAME/Entit
 
 #### Step 3.2: sign-and-notarize.sh
 
-Template needs no parameterization — it's already env-var driven (DEVELOPER_ID, NOTARY_PROFILE, ENTITLEMENTS).
+The template is env-var driven (DEVELOPER_ID, NOTARY_PROFILE, ENTITLEMENTS) and has one substitution: `{{TARGET_NAME}}`, which sets the default of `ENTITLEMENTS` to the file Step 3.1 installed (`Sources/$TARGET_NAME/Entitlements.plist`). A plain `cp` would leave the default pointing at a path that does not exist (#36).
 
 ```bash
-mkdir -p "$TARGET/scripts"
-cp "$SKILL_DIR/templates/sign-and-notarize.sh" "$TARGET/scripts/sign-and-notarize.sh"
+# Step 3.2: TARGET_NAME goes into a sed replacement and a path — letters, digits, . _ - only
+case "$TARGET_NAME" in ''|.*|-*|*[!A-Za-z0-9._-]*) echo "✗ Step 3.2: TARGET_NAME is empty or has characters other than letters, digits, . _ -"; exit 1 ;; esac
+mkdir -p "$TARGET/scripts" || exit 1
+sed "s/{{TARGET_NAME}}/$TARGET_NAME/g" "$SKILL_DIR/templates/sign-and-notarize.sh" > "$TARGET/scripts/sign-and-notarize.sh" || exit 1
+if grep -q '{{' "$TARGET/scripts/sign-and-notarize.sh"; then echo "✗ Step 3.2: a placeholder is left in scripts/sign-and-notarize.sh"; exit 1; fi
 chmod +x "$TARGET/scripts/sign-and-notarize.sh"
+echo "→ Step 3.2: scripts/sign-and-notarize.sh installed (default ENTITLEMENTS: Sources/$TARGET_NAME/Entitlements.plist)"
 ```
 
 #### Step 3.3: Modify build script (build-mcpb.sh / build-cli.sh)
@@ -237,7 +241,7 @@ so the human verification step has a tracking issue.
 ## Templates (in templates/)
 
 - `Entitlements.plist` — empty `<dict/>` plist
-- `sign-and-notarize.sh` — full script (verbatim from che-ical-mcp PR #44 c2d0db5; env-var driven, no hardcoded identity)
+- `sign-and-notarize.sh` — full script (from che-ical-mcp PR #44 c2d0db5; env-var driven, no hardcoded identity; `{{TARGET_NAME}}` placeholder in the default entitlements path)
 - `build-script-step-3.5.sh` — bash snippet to insert into build-mcpb.sh / build-cli.sh
 - `Makefile-release-signed.snippet` — Make target snippet
 - `README-signing-section.md` — README subsection with `{{TARGET_NAME}}` placeholders

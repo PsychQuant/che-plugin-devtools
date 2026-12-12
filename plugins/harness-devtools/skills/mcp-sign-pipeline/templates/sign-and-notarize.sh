@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sign and notarize the CheICalMCP universal binary for outside-App-Store distribution.
+# Sign and notarize the {{TARGET_NAME}} universal binary for outside-App-Store distribution.
 #
 # macOS 26 tightened TCC: ad-hoc signed binaries can no longer trigger
 # Calendar / Reminders permission grants. Distribution-quality binaries must
@@ -18,14 +18,14 @@
 #   NOTARY_PROFILE  — notarytool keychain profile name (set up via: xcrun notarytool store-credentials <name> ...)
 #
 # Optional env var:
-#   ENTITLEMENTS    — entitlements .plist path (default: "Sources/CheICalMCP/Entitlements.plist")
+#   ENTITLEMENTS    — entitlements .plist path (default: "Sources/{{TARGET_NAME}}/Entitlements.plist")
 
 set -euo pipefail
 
 BINARY="${1:?Usage: $0 <path/to/binary>}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-ENTITLEMENTS="${ENTITLEMENTS:-$PROJECT_DIR/Sources/CheICalMCP/Entitlements.plist}"
+ENTITLEMENTS="${ENTITLEMENTS:-$PROJECT_DIR/Sources/{{TARGET_NAME}}/Entitlements.plist}"
 
 # Pre-flight: required env vars
 if [[ -z "${DEVELOPER_ID:-}" ]]; then

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `mcp-sign-pipeline`：Step 3.2 裝進專案的 `scripts/sign-and-notarize.sh`，`ENTITLEMENTS` 的預設值寫死成 `Sources/CheICalMCP/Entitlements.plist`，而 Step 3.1 把 plist 放在 `Sources/$TARGET_NAME/`。target 不叫 `CheICalMCP` 的專案沒設 `ENTITLEMENTS` 就直接跑會停在「entitlements file not found」。模板改用 `{{TARGET_NAME}}`，Step 3.2 由 `cp` 改為 `sed` 代換；`TARGET_NAME` 是空的，或含英數與 `.` `_` `-` 以外的字元時，先停下不寫檔。已經用舊版裝好的專案不會自動更新，要重跑 Step 3.2 或手動改那一行（#36）。
+
+### Added
+- `scripts/test-sign-pipeline-snippets.sh`（23 條斷言）：從 SKILL.md 取出 Step 3.2 的區塊實際執行，再跑裝好的腳本到 keychain 檢查為止；簽章與公證本身不在測試範圍（#36）。
+
 ## [2.7.0] - 2026-11-22
 
 **發版摘要**：新增 `skill-create`（第 25 個 skill），並讓 `plugin-create` 取名時先過命名準則（#28）。

@@ -43,6 +43,7 @@ bash    plugins/harness-devtools/scripts/test-check-skill-creator.sh     # 37（
 bash    plugins/harness-devtools/scripts/test-validate-skill-input.sh    # 64
 bash    plugins/harness-devtools/scripts/test-skill-create-snippets.sh   # 27（bash 下跑 SKILL.md 的區塊）
 bash    plugins/harness-devtools/scripts/test-skill-create-snippets.sh zsh  # 27（zsh 下跑同一批區塊）
+bash    plugins/harness-devtools/scripts/test-sign-pipeline-snippets.sh  # 23（跑 mcp-sign-pipeline Step 3.2 的區塊與裝好的腳本；不簽章、不公證）
 bash    plugins/harness-devtools/scripts/test-resolve-mcp-project.sh     # 31
 bash    plugins/harness-devtools/scripts/test-plugin-binary-meta.sh      # 214
 bash    plugins/harness-devtools/scripts/test-plugin-update-fences.sh    # 431（約 2 分鐘）
