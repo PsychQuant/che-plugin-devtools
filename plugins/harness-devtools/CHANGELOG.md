@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `plugin-health`：Phase 3 的版本同步檢查遇到沒有 `version` 的 marketplace entry 會 `KeyError`，整段一行結果都印不出來。改用 `.get`，這種 entry 另外印一行「marketplace.json entry has no version」，其他 plugin 照常回報。這是 #26 列舉中的第 2 項，第 1、3–6、8、9 項未處理（#26）。
+
+### Added
+- `scripts/test-plugin-health-snippets.sh`（16 條斷言）：從 SKILL.md 取出 Phase 3 的區塊，對暫存的 marketplace 執行（#26）。
+
 ## [2.7.0] - 2026-11-22
 
 **發版摘要**：新增 `skill-create`（第 25 個 skill），並讓 `plugin-create` 取名時先過命名準則（#28）。
