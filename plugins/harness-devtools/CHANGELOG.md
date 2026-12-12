@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `scripts/test-resolve-marketplace.sh`：不再讀執行它的機器上的 `~/Developer`。原本有八條斷言（`known marketplace → absolute path`、`macdoc resolves`、`discovers >= 20 marketplaces` 等）比對的是真實的 `$HOME/Developer` 底下的 checkout，機器上多一份同名 marketplace 的 clone、或根本沒有那些 repo，測試就失敗，與 resolver 無關。現在測試在暫存目錄建一個假的 `HOME`，裡面有每一種 checkout 形狀（aggregator、單一 plugin、兩層深且自報名稱與目錄名不同、同名巢狀、真的 linked git worktree、同一個 marketplace 的兩份獨立 checkout），所有斷言都對它跑；同名兩份 checkout 的案例只斷言「兩份都是候選、取第一個、有警告」，不斷言取到哪一個路徑。要檢查這台機器真實的 registry 時用 `RESOLVE_MARKETPLACE_TEST_LOCAL=1`，那一節的失敗標成 `[環境]`、不計入 FAIL，只有它失敗時 exit 3（#67、#77）。
+
 ## [2.7.0] - 2026-11-22
 
 **發版摘要**：新增 `skill-create`（第 25 個 skill），並讓 `plugin-create` 取名時先過命名準則（#28）。
