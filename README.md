@@ -37,7 +37,7 @@ claude plugin install doc-guardian@che-plugin-devtools
 
 ```bash
 # 單元測試
-bash    plugins/harness-devtools/scripts/test-resolve-marketplace.sh     # 139
+bash    plugins/harness-devtools/scripts/test-resolve-marketplace.sh     # 149
 bash    plugins/harness-devtools/scripts/test-check-skill-references.sh  # 15
 bash    plugins/harness-devtools/scripts/test-check-skill-creator.sh     # 37（逾時與訊號的測試需要 perl）
 bash    plugins/harness-devtools/scripts/test-validate-skill-input.sh    # 64
