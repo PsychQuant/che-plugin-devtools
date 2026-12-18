@@ -166,6 +166,10 @@ if [ -z "$MP_ROOT" ] || [ ! -d "$MP_ROOT" ]; then
         echo "✗ Phase 0.1: plugin '$PLUGIN_NAME' 不在任何已註冊的 marketplace 裡。" >&2
     fi
     echo "  已搜尋：$(list_marketplaces | while IFS= read -r m; do printf '%s ' "$(clean "$m")"; done)" >&2
+    # 搜尋範圍要說出來（#91）：marketplace 放在更深的地方時，上面那份清單看起來就像「沒上架」。
+    # 範圍改了（_marketplace_manifests 的 -maxdepth 與第 4 層的 prune）這一行要一起改。
+    echo "  搜尋範圍：$(clean "$MARKETPLACE_SEARCH_ROOT") 底下一到三層的 repo，即 <根>/a/b/repo/.claude-plugin/marketplace.json 為止（find 的深度 5，算到檔案本身；scripts/resolve-marketplace.sh 的 _marketplace_manifests）。" >&2
+    echo "  marketplace 放得更深或不在這裡時，把 MARKETPLACE_SEARCH_ROOT 設成它上面的目錄再跑 Step 0.1。" >&2
     echo "" >&2
     echo "  plugin-update 只同步**已上架**的 plugin。你要的可能是：" >&2
     echo "    · plugin 檔案已存在（例如在它自己的原始碼 repo 裡）但還沒上架" >&2

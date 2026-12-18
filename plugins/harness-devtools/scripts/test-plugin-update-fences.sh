@@ -75,6 +75,24 @@ run_both() {   # desc marker plugin needle
 
 echo "Step 0.1:"
 run_both "Step 0.1 resolves the fixture plugin" 'plugin_holders "$PLUGIN_NAME" "$WANT_MP"' nobin "→ Step 0.1 OK: marketplace=fx-mp"
+# spec-example: marketplace-discovery / abort output of an unlisted plugin
+# #91: a plugin no marketplace lists — the abort names where it looked and how to look elsewhere
+run_both "not listed: the abort names the search root" 'plugin_holders "$PLUGIN_NAME" "$WANT_MP"' ghost-plugin "搜尋範圍：$T/dev"
+run_both "not listed: the abort names the depth (three levels, find depth 5)" 'plugin_holders "$PLUGIN_NAME" "$WANT_MP"' ghost-plugin "底下一到三層的 repo"
+run_both "not listed: the abort says to set MARKETPLACE_SEARCH_ROOT" 'plugin_holders "$PLUGIN_NAME" "$WANT_MP"' ghost-plugin "把 MARKETPLACE_SEARCH_ROOT 設成"
+# the same run with the streams apart (#91 verify r1/r2): exit 1, the three facts on stderr, none of them on stdout,
+# under bash and under zsh (the Bash tool eval-s fences in zsh)
+GHOST_F=$(prep 'plugin_holders "$PLUGIN_NAME" "$WANT_MP"' ghost-plugin)
+for GHOST_SH in bash zsh; do
+  if [ "$GHOST_SH" = bash ]; then GHOST_OUT=$(cd "$T" && bash "$GHOST_F" 2>"$T/ghost.err"); GHOST_RC=$?
+  else GHOST_OUT=$(cd "$T" && zsh -c "$(cat "$GHOST_F")" 2>"$T/ghost.err"); GHOST_RC=$?; fi
+  GHOST_ERR=$(cat "$T/ghost.err")
+  if [ "$GHOST_RC" = 1 ]; then PASS=$((PASS+1)); echo "  ✓ not listed ($GHOST_SH): the fence exits 1"; else FAIL=$((FAIL+1)); echo "  ✗ not listed ($GHOST_SH): the fence exits $GHOST_RC, not 1"; fi
+  assert_contains "not listed ($GHOST_SH): the search root is on stderr" "搜尋範圍：$T/dev" "$GHOST_ERR"
+  assert_contains "not listed ($GHOST_SH): the depth is on stderr" "底下一到三層的 repo" "$GHOST_ERR"
+  assert_contains "not listed ($GHOST_SH): MARKETPLACE_SEARCH_ROOT is on stderr" "把 MARKETPLACE_SEARCH_ROOT 設成" "$GHOST_ERR"
+  if printf '%s' "$GHOST_OUT" | grep -qF -e 'MARKETPLACE_SEARCH_ROOT' -e '搜尋範圍' -e '底下一到三層的 repo'; then FAIL=$((FAIL+1)); echo "  ✗ not listed ($GHOST_SH): the message leaked to stdout"; else PASS=$((PASS+1)); echo "  ✓ not listed ($GHOST_SH): nothing of it on stdout"; fi
+done
 echo
 echo "Phase 0.3 Step 1 (no bin/ directory — the glob must not abort the fence):"
 run_both "Step 1 prints its decision" 'echo "→ Phase 0.3 Step 1: IS_BINARY_BACKED=' nobin "IS_BINARY_BACKED=true"
