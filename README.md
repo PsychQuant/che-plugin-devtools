@@ -45,7 +45,7 @@ bash    plugins/harness-devtools/scripts/test-skill-create-snippets.sh   # 27（
 bash    plugins/harness-devtools/scripts/test-skill-create-snippets.sh zsh  # 27（zsh 下跑同一批區塊）
 bash    plugins/harness-devtools/scripts/test-resolve-mcp-project.sh     # 31
 bash    plugins/harness-devtools/scripts/test-plugin-binary-meta.sh      # 214
-bash    plugins/harness-devtools/scripts/test-plugin-update-fences.sh    # 431（約 2 分鐘）
+bash    plugins/harness-devtools/scripts/test-plugin-update-fences.sh    # 452（約 2 分鐘）
 bash    plugins/harness-devtools/scripts/test-release-tag.sh             # 200
 bash    plugins/harness-devtools/scripts/test-deploy-tag-fences.sh       # 133
 bash    plugins/doc-guardian/scripts/test-doc-update-config.sh           # 20
