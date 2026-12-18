@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `scripts/resolve-marketplace.sh`：搜尋根底下三層深的 checkout 也會被索引（#85）。原本 `find … -maxdepth 4` 只到兩層深，`che-mcps/mcps/<server>/` 這種位置的 manifest 在第 5 層，`list_marketplaces`、`resolve_marketplace_root`、`find_plugin_marketplace`、`plugin_holders` 都看不到它，`plugin-update` 的 Step 0.1 認不出使用者所在的那一份 checkout。現在 `-maxdepth 5`，並在第 4 層以下只進 `.claude-plugin` 目錄，所以不會整棵樹多走一層（約十萬個檔案的合成目錄樹、GNU find：原本 34ms、單純改成 5 是 175ms、這個寫法 49ms）。四層以上仍然不收。`scripts/test-resolve-marketplace.sh` 加 10 條斷言。
+- `mcp-deploy` Phase 4 Step 4：產生的 wrapper 的 `REPO=` 那一行現在是實際的 `owner/repo`（#59）。heredoc 帶引號（`<< 'WRAPPER'`），原本 `REPO="$MCP_REPO_FULL"` 原樣寫進檔案，wrapper 執行時沒有這個變數，查的是 `https://api.github.com/repos//releases/latest`。現在那一行先寫固定標記，heredoc 之後用 `sed` 換成 `$MCP_REPO_FULL`；換之前以其他區塊同一條 `owner/repo` 樣式核對、並要求恰好一行，不合（含 Step 0 的變數沒帶到這個 shell 而為空、值裡有換行）就停下、不建立 wrapper；換完再核對 `REPO=` 那一行，heredoc 之後任何一步失敗都刪掉寫到一半的 wrapper。`$HOME`、`$BINARY`、`$@` 照舊原樣寫入。`scripts/test-deploy-tag-fences.sh` 加 24 條斷言（三種 shell 時 34 條）。
 
 ## [2.7.0] - 2026-11-22
 
