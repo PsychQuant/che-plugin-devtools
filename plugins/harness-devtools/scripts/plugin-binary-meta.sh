@@ -397,7 +397,7 @@ def block_stacks(lines):
     (#22 verify R11: `if false; then` + an unindented assignment is not top level). Frames: ('func',) ('if', cond) ('elif', cond)
     ('else', cond-of-its-if) ('case',) ('loop',) ('brace',)."""
     stacks, st = [], []
-    for k, l in enumerate(lines):
+    for l in lines:
         stacks.append(list(st))
         t = l.strip()
         if not t:
@@ -406,14 +406,13 @@ def block_stacks(lines):
             st.append(('func',)); continue
         m = re.match(r'^if\s+(.*?)(\s*;\s*then)?\s*$', t)
         if m and not re.search(r'(^|[;\s])fi\s*$', t):
-            st.append(('if', m.group(1), k)); continue
+            st.append(('if', m.group(1))); continue
         if re.match(r'^elif\b', t):
             if st: st[-1] = ('elif', t)
             continue
         if t == 'else' or t.startswith('else '):
             if st and st[-1][0] in ('if', 'elif'):
-                # k: which else branch this is; the 4th field: the line of its `if` (#91 verify r1/r2)
-                st[-1] = ('else', st[-1][1], k, st[-1][2]) if st[-1][0] == 'if' else ('else', '', k, None)
+                st[-1] = ('else', st[-1][1] if st[-1][0] == 'if' else '')
             continue
         if re.match(r'^fi\b', t):
             if st: st.pop()
@@ -442,70 +441,18 @@ def guard_res(var):
             re.compile(r'^\[\[?\s+-z\s+' + dv + r'\s+\]\]?$'))
 
 
-def nonempty_re(var):
-    """`if [[ -n "$VAR" ]]` (quotes optional) or `if [ -n "$VAR" ]` (quotes required): its ELSE runs only while VAR is
-    empty (#91, che-apple-mail-mcp). The unquoted `[ -n $VAR ]` is not it: with VAR empty the test is `[ -n ]`, one
-    non-empty word, which is TRUE — its else never runs on an empty pin. Matching the test is necessary, not enough: the
-    else is read only through neg_template_ok."""
-    v = r'(?:\$' + var + r'|\$\{' + var + r'\})'     # exactly $VAR or ${VAR}: "$VAR}" tests VAR plus a literal } (#91 r1)
-    return re.compile(r'^(\[\[\s+-n\s+(?:"' + v + r'"|' + v + r')\s+\]\]|\[\s+-n\s+"' + v + r'"\s+\])$')
-
-
 MANIFEST_EXISTS = re.compile(r'^\[\[?\s+-[fr]\s+"?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"?\s+\]\]?$')
 FUNC_DEF = re.compile(r'^(function\s+' + NAME + r'(\s*\(\))?|' + NAME + r'\s*\(\))\s*\{\s*$')
 
 
-SIMPLE_SET = re.compile(r'^(' + NAME + r')=[A-Za-z0-9_.:/+-]*$')   # `HAS_BINARY_VERSION=true`: a plain literal assignment
-OTHER_WRITE = (r'(\b{v}\+=|\bprintf\s+-v\s*["\']?{v}\b|\b(read|unset|declare|typeset|readonly|local|export|mapfile|readarray)\b'
-               r'[^\n;|&]*\b{v}\b|\beval\b|^\s*(source|\.)\s)')   # writes to VAR the assignment scan cannot see; eval / source: anything
-
-
-def next_code(lines, k):
-    k += 1
-    while k < len(lines) and lines[k].strip() == '':
-        k += 1
-    return k if k < len(lines) else None
-
-
-def neg_template_ok(lines, stacks, k, end, fr, prev_k, var):
-    """the ONLY shape in which an `else` of `if [[ -n "$VAR" ]]` is read (#91 verify r2 — a closed template, the
-    che-apple-mail-mcp wrapper's, not a rule for any block): the previous write to VAR, then on the very next code line and
-    under the same blocks `if <the -n test>; then`, a then-branch of plain literal assignments to OTHER names, a bare `else`,
-    exactly one line `VAR=<value>` with nothing before or after it, then `fi`. And nowhere in the file a write the reader
-    cannot follow (`VAR+=`, `printf -v VAR`, `read … VAR`, `unset`/`declare`/`eval`/`source`…). Anything else → not read."""
-    k_else, k_if = fr[2], fr[3]
-    if k_if is None or prev_k is None or lines[k_else].strip() != 'else':
-        return False
-    if not re.match(r'^if\s+.*;\s*then$', lines[k_if].strip()):
-        return False
-    if next_code(lines, prev_k) != k_if or stacks[k_if] != stacks[prev_k]:
-        return False                                # something between the first write and the test, or another block around it
-    for j in range(k_if + 1, k_else):
-        t = lines[j].strip()
-        if t and (not SIMPLE_SET.match(t) or SIMPLE_SET.match(t).group(1) == var):
-            return False
-    if next_code(lines, k_else) != k or lines[k][end:].strip() != '':
-        return False
-    nk = next_code(lines, k)
-    if nk is None or lines[nk].strip() != 'fi':
-        return False                                # a second line in the else: another write, a group, anything
-    if re.search(OTHER_WRITE.format(v=re.escape(var)), '\n'.join(lines), re.M):
-        return False
-    return True
-
-
-def frame_ok(fr, zcond, ncond):
+def frame_ok(fr, zcond):
     """a block we recognise: a function body · `if [[ -f "$X" ]]` (manifest exists) · `if grep -q '"KEY"…'` · the only-if-empty
-    `if [[ -z "$VAR" ]]` · the `else` of `if grep -q '"KEY"…'` · the `else` of `if [[ -n "$VAR" ]]` (#91; a write there is
-    further held to neg_template_ok).
-    The THEN of that -n test is not (a value there overwrites a set pin); if uname / case / loops / elif / braces are not."""
+    `if [[ -z "$VAR" ]]` · the `else` of `if grep -q '"KEY"…'`. if uname / case / loops / elif / braces are not."""
     if fr[0] == 'func':
         return True
     if fr[0] in ('if', 'else'):
         c = fr[1]
         if fr[0] == 'if' and (MANIFEST_EXISTS.match(c) or zcond.match(c)):
-            return True
-        if fr[0] == 'else' and ncond.match(c):
             return True
         if c.startswith('grep -q') and KEY_RE.search(c.replace("'", '')):
             return True
@@ -581,6 +528,91 @@ def manifest_vars(lines):
     return ok
 
 
+# ---- #91: the che-apple-mail-mcp wrapper, read through ONE verbatim block -------------------------------------------------
+# Its fallback sits in the else of `if [[ -n "$DESIRED_VERSION" ]]`, which the shape rules above reject. Verify rounds 1-3 of #91
+# showed that admitting "an -n else" as a rule lets writes and conditions this reader cannot see through (+=, printf -v, same-line
+# else if, prefixed or backgrounded assignments, an outer -f on another file, groups, a `grep -o` that reads nothing). So the else
+# is read only as this exact block (whitespace runs collapsed; none of its quoted strings contains whitespace), at top level,
+# and only when nothing else in the file can write the pin. Anything else keeps the shape rules, which reject that else (rc 4).
+MAIL_BLOCK = [
+    'DESIRED_VERSION=""',
+    'HAS_BINARY_VERSION=false',
+    'if [[ -f "$PLUGIN_JSON" ]]; then',
+    'DESIRED_VERSION=$(grep -oE \'"binary_version":[[:space:]]*"[^"]+"\' "$PLUGIN_JSON" 2>/dev/null | head -1 | cut -d\'"\' -f4 || true)',
+    'if [[ -n "$DESIRED_VERSION" ]]; then',
+    'HAS_BINARY_VERSION=true',
+    'else',
+    'DESIRED_VERSION=$(grep -oE \'"version":[[:space:]]*"[^"]+"\' "$PLUGIN_JSON" 2>/dev/null | head -1 | cut -d\'"\' -f4 || true)',
+    'fi',
+    'fi',
+]
+BLOCK_KEYS = ('binary_version', 'version')       # the order the block reads them: the second only while the first is empty
+BARE_PIN = re.compile(r'(?<![$\w])(?<!\$\{)DESIRED_VERSION(?!\w)')   # the pin name not as $DESIRED_VERSION / ${DESIRED_VERSION…}
+OPENS = re.compile(r'(&&|\|\||\||[{(;]|\bthen|\bdo|\belse|\bin)$')    # a line ending here continues into the next or opens a block
+LOADS = re.compile(r'\beval\b|\bsource\b|(^|[;&|(]|\bthen|\bdo|\belse)\s*\.\s|\b(declare|typeset|local|export)\s+(-\w+\s+)*-\w*n')
+TARGETS = re.compile(r'\bprintf\s+(\S+)\s+(\S+)|\bread\b([^<>;&|]*)')
+
+
+def norm(l):
+    return ' '.join(l.split())
+
+
+def mail_block(lines, stacks):
+    """None when the file holds no MAIL_BLOCK (the shape rules decide), else 'ok' or a reason to answer rc 4."""
+    code = [k for k, l in enumerate(lines) if l.strip()]
+    hits = [i for i in range(len(code)) if norm(lines[code[i]]) == MAIL_BLOCK[0]
+            and [norm(lines[k]) for k in code[i:i + len(MAIL_BLOCK)]] == MAIL_BLOCK]
+    if not hits:
+        return None
+    if len(hits) > 1:
+        return 'two blocks'
+    i = hits[0]
+    span = set(code[i:i + len(MAIL_BLOCK)])
+    if stacks[code[i]]:
+        return 'not at top level'
+    if i > 0 and OPENS.search(lines[code[i - 1]].strip()):
+        return 'the line before continues into it'
+    for k in code[:i]:                              # a group or subshell opened on a line of its own context is not tracked
+        t = lines[k].strip()
+        if (t.endswith('{') or t.endswith('(')) and t not in ('{', '(') and not FUNC_DEF.match(t):
+            return 'an untracked block before it'
+    rest = '\n'.join(l for k, l in enumerate(lines) if k not in span)
+    if BARE_PIN.search(rest):
+        return 'the pin is named outside the block'
+    if LOADS.search(rest):
+        return 'eval / source / . / a nameref'
+    for m in TARGETS.finditer(rest):
+        if m.group(1) is not None:
+            if m.group(1).strip('\'"') == '-v' and not re.match(r'^[A-Za-z_]\w*$', m.group(2)):
+                return 'printf -v with a target that is not a plain name'
+        else:
+            words = [w for w in m.group(3).split() if not w.startswith('-')]
+            if any(not re.match(r'^[A-Za-z_]\w*$', w) for w in words):
+                return 'read with a target that is not a plain name'
+    if 'PLUGIN_JSON' not in MANIFEST_OK:
+        return 'PLUGIN_JSON is not the plugin manifest'
+    return 'ok'
+
+
+def mail_block_pin(manifest, base):
+    if not manifest:
+        print('|binary_version'); return 4
+    try:
+        data = json.load(open(manifest, encoding='utf-8'))
+    except Exception:
+        print('|binary_version'); return 4
+    if not isinstance(data, dict):
+        print('|binary_version'); return 4
+    for key in BLOCK_KEYS:
+        v = data.get(key)
+        v = v if isinstance(v, str) else ''
+        if v:
+            if not pin_ok(v):
+                print('|%s' % key); return 3
+            print('%s|%s' % (v, key)); return 0
+    print('|binary_version'); return 4
+
+
 def mode_pin(path, manifest, rel_re):
     base = path.rsplit('/', 1)[-1]
     if not re.match(r'^[A-Za-z0-9_][A-Za-z0-9._-]*$', base):
@@ -620,22 +652,23 @@ def mode_pin(path, manifest, rel_re):
                 print('|%s' % m.group(1)); return 4
             print('|none'); return 1            # every download is /releases/latest (or a tag-less gh download): no pin
         var = pvars[0]
-    g_same, g_cond = guard_res(var)
-    g_neg = nonempty_re(var)
-    ASSIGN = re.compile(r'(?<![^\s;&|{(])(?:export\s+|local\s+)?' + var + r'=')
     stacks = block_stacks(lines)
-    elems, seen, prev_k = [], False, None
+    if var == 'DESIRED_VERSION':
+        mb = mail_block(lines, stacks)
+        if mb == 'ok':
+            return mail_block_pin(manifest, base)
+        if mb is not None:
+            print(U); return 4                  # the block is there, but something around it can change what it does (#91)
+    g_same, g_cond = guard_res(var)
+    ASSIGN = re.compile(r'(?<![^\s;&|{(])(?:export\s+|local\s+)?' + var + r'=')
+    elems, seen = [], False
     for k, l in enumerate(lines):
         for m in ASSIGN.finditer(l):
             seen = True
             frames = stacks[k]
-            if not all(frame_ok(fr, g_cond, g_neg) for fr in frames):
+            if not all(frame_ok(fr, g_cond) for fr in frames):
                 print(U); return 4              # inside a block we do not recognise, at ANY level (keyword stack, not indentation)
-            text, end = value_at(l, m.end())
-            negs = [i for i, fr in enumerate(frames) if fr[0] == 'else' and g_neg.match(fr[1])]
-            if negs and (len(negs) > 1 or negs[0] != len(frames) - 1 or l[:m.start()].strip()
-                         or not neg_template_ok(lines, stacks, k, end, frames[-1], prev_k, var)):
-                print(U); return 4              # an -n else outside the one closed template (#91 verify r1/r2)
+            text, _ = value_at(l, m.end())
             kind, val = classify(text)
             pre = l[:m.start()]
             inner = frames[-1] if frames else None
@@ -658,13 +691,11 @@ def mode_pin(path, manifest, rel_re):
                 print(U); return 4
             elif inner and inner[0] == 'if' and g_cond.match(inner[1]):
                 g = 'empty'
-            elif inner and inner[0] == 'else' and g_neg.match(inner[1]):
-                g = 'empty'                     # the else of `if [[ -n "$VAR" ]]`: runs only while VAR is still empty (#91)
             elif inner and inner[0] == 'else' and elems[-1][0] == 'key' and grep_key(inner[1]) == elems[-1][1]:
                 g = ('absent', elems[-1][1])
             else:
                 print(U); return 4              # a second value with no recognised only-if-empty guard
-            elems.append((kind, val, g)); prev_k = k
+            elems.append((kind, val, g))
     if not seen or not elems:
         print(U); return 4
     for e in elems:
@@ -780,17 +811,15 @@ _pbm_file_pin() {
   # (`/releases/download/v$WANT/`, macdoc); none there and no literal version → `|none` rc 1 (downloads latest).
   #   (1) exactly one value assignment — an x.y.z literal, or a manifest read (the `"key"…:` shape);
   #   (2) an optional `VAR=""`, then values where EVERY value after the first carries a recognised only-if-still-empty guard:
-  #       same line `[ -n "$VAR" ] ||` / `[ -z … ] &&`, previous line `if [[ -z "$VAR" ]]; then`, the `else` at the same
-  #       indentation as `if grep -q '"KEY"…'` right after reading KEY (only when KEY is absent; present-but-empty → rc 4), or
-  #       the `else` of `if [[ -n "$VAR" ]]` — ONLY in the closed template of neg_template_ok (#91, che-apple-mail-mcp: the test
-  #       right after the previous write and under the same blocks, plain assignments to other names in the then branch, a bare
-  #       `else`, exactly one `VAR=…` line, `fi`, and no `VAR+=` / `printf -v VAR` / `read`…`VAR` / `eval` / `source` anywhere).
-  #       Verify rounds 1–2 of #91 showed a rule for "any -n else" admits writes and conditions this reader cannot see.
+  #       same line `[ -n "$VAR" ] ||` / `[ -z … ] &&`, previous line `if [[ -z "$VAR" ]]; then`, or the `else` at the same
+  #       indentation as `if grep -q '"KEY"…'` right after reading KEY (only when KEY is absent; present-but-empty → rc 4).
   # Every value — the FIRST one included — must sit with nothing before it on its line and inside a recognised block: top level,
-  # a function body, `if [[ -f "$X" ]]; then`, `if grep -q '"KEY"'` around a read of KEY, the -z guard, those two `else`s.
-  # Anything else (an `if uname` / `case` / `[ -n "$X" ] &&` value, a value in the THEN of `if [[ -n "$VAR" ]]`, a first value
-  # only in an `else`, two unguarded values, `$(…) || "1.0.0"`, an opaque value,
+  # a function body, `if [[ -f "$X" ]]; then`, `if grep -q '"KEY"'` around a read of KEY, the -z guard, that `else`.
+  # Anything else (an `if uname` / `case` / `[ -n "$X" ] &&` value, two unguarded values, `$(…) || "1.0.0"`, an opaque value,
   # a non-x.y.z literal, a reset to "" after a value, a literal version in the URL) → rc 4. Indentation alone means nothing.
+  # One exception, read verbatim (#91): the che-apple-mail-mcp block (`DESIRED_VERSION=""` … the else of
+  # `if [[ -n "$DESIRED_VERSION" ]]` reading `version` … `fi`), whitespace-normalised, at top level, with nothing else in the
+  # file able to write the pin — see MAIL_BLOCK / mail_block in the reader. Any other -n else stays rc 4.
   local file="$1" manifest="${2:-}" out rc
   out=$(_pbm_core pin "$file" "$manifest" "$_PBM_RELEASE_RE"); rc=$?
   case "$rc" in

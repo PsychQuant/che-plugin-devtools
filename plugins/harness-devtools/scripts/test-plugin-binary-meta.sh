@@ -525,7 +525,7 @@ r2wrap r2unq '        HAS=1' "$R2READ" '    if [[ -n $DESIRED_VERSION ]]; then'
 # r2later: the template itself is exact, but a write the assignment scan cannot see comes later (`VAR+=` after fi)
 mkdir -p "$T/r2later/bin" "$T/r2later/.claude-plugin"; printf '{ "name": "m", "version": "6.1.0" }\n' > "$T/r2later/.claude-plugin/plugin.json"
 r2wrap r2later '        HAS=1' "$R2READ"
-sed 's/^curl /DESIRED_VERSION+=-rc1\ncurl /' "$T/r2later/bin/w.sh" > "$T/r2later/bin/w2.sh" && mv "$T/r2later/bin/w2.sh" "$T/r2later/bin/w.sh"
+{ grep -v "^curl " "$T/r2later/bin/w.sh"; printf 'DESIRED_VERSION+=-rc1\n'; grep "^curl " "$T/r2later/bin/w.sh"; } > "$T/r2later/bin/w2.sh" && mv "$T/r2later/bin/w2.sh" "$T/r2later/bin/w.sh"
 # r2elseif: `else if …; then` on one line — an inner condition on the fallback
 { printf 'REPO="a/m"\nDESIRED_VERSION=""\nif [[ -f "$PLUGIN_JSON" ]]; then\n'
   printf '    DESIRED_VERSION=$(grep -oE %s "$PLUGIN_JSON" 2>/dev/null | head -1 | cut -d%s -f4 || true)\n' "'\"binary_version\":[[:space:]]*\"[^\"]+\"'" "'\"'"
@@ -536,6 +536,35 @@ sed 's/^curl /DESIRED_VERSION+=-rc1\ncurl /' "$T/r2later/bin/w.sh" > "$T/r2later
   printf '    DESIRED_VERSION=$(grep -oE %s "$PLUGIN_JSON" 2>/dev/null | head -1 | cut -d%s -f4 || true)\n' "'\"binary_version\":[[:space:]]*\"[^\"]+\"'" "'\"'"
   printf '    if [[ -f "$OPTIONAL_FILE" ]]; then\n    if [[ -n "$DESIRED_VERSION" ]]; then\n        HAS=1\n    else\n%s\n    fi\n    fi\nfi\n' "$R2READ"
   printf 'curl "https://api.github.com/repos/$REPO/releases/tags/v$DESIRED_VERSION"\n'; } > "$T/r2outerf/bin/w.sh"
+# #91 verify round 3: the else is read only as the verbatim block of the che-apple-mail-mcp wrapper (negmail), at top level,
+# with nothing else in the file able to write the pin. r3mk <name> <lines before the block> <lines after its last fi> [sed expr]
+r3mk() {
+  mkdir -p "$T/$1/bin" "$T/$1/.claude-plugin"; printf '{ "name": "m", "version": "6.1.0" }\n' > "$T/$1/.claude-plugin/plugin.json"
+  awk -v pre="$2" -v post="$3" '
+    $0 == "DESIRED_VERSION=\"\"" && !b { if (pre != "") print pre; b = 1 }
+    { print }
+    b && !a && $0 == "fi" { if (post != "") print post; a = 1 }' "$T/negmail/bin/w.sh" > "$T/$1/bin/w.sh"
+  [ -z "${4:-}" ] || { sed "$4" "$T/$1/bin/w.sh" > "$T/$1/bin/w2.sh" && mv "$T/$1/bin/w2.sh" "$T/$1/bin/w.sh"; }
+}
+r3mk r3harmless 'unset OTHER_VAR' "printf -v char '%b' x"
+printf 'read -r MARKER_PIN MARKER_EPOCH _ < "$FALLBACK_MARKER" 2>/dev/null || true\n' >> "$T/r3harmless/bin/w.sh"
+r3mk r3outerwrap 'if [[ -f "$OPTIONAL_FILE" ]]; then' 'fi'
+r3mk r3guardswap '' '' 's/if \[\[ -f "\$PLUGIN_JSON" \]\]; then/if [[ -f "$OPTIONAL_FILE" ]]; then/'
+r3mk r3group 'false && {' '}'
+r3mk r3contline 'false &&' ''
+r3mk r3group2 'false && {\nOTHER=1' '}'   # awk -v turns the two characters \n into a newline
+r3mk r3printfq '' "printf \"-v\" DESIRED_VERSION '%s' 7.0.0"
+r3mk r3printfcat '' "printf -v DESIRED_\"VERSION\" '%s' 7.0.0"
+r3mk r3index '' 'DESIRED_VERSION[0]=7.0.0'
+r3mk r3dot '' 'true && . "$OVERRIDE"'
+r3mk r3laterguard '' 'false && [[ -z "$DESIRED_VERSION" ]] && DESIRED_VERSION=7.0.0'
+r3mk r3nameref '' 'declare -n PIN_REF="$NAME"'
+r3mk r3readq '' 'read -r "DESIRED_""VERSION" < /dev/null'
+r3mk r3tail '' '' "/binary_version/{n;s/|| true)\$/|| true) \&/;}"
+r3mk r3grepo '' '' "s/DESIRED_VERSION=\$(grep -oE '\"binary_version\"/DESIRED_VERSION=\$(grep -o '\"binary_version\"/"
+r3mk r3emptythen '' '' '/^        HAS_BINARY_VERSION=true$/d'
+r3mk r3two '' ''
+awk '$0 == "DESIRED_VERSION=\"\"" { n++ } { print } n == 1 && $0 == "fi" && !d { d = 1; while ((getline l < f) > 0) if (l == "DESIRED_VERSION=\"\"" || p) { p = 1; print l; if (l == "fi") c++; if (c == 2) break } }' f="$T/negmail/bin/w.sh" "$T/negmail/bin/w.sh" > "$T/r3two/bin/w.sh"
 cat > "$T/negfirst/bin/w.sh" <<'W'
 REPO="a/m"
 DESIRED_VERSION=""
@@ -887,7 +916,7 @@ assert_eq "negmail (#91, real corpus): \"\" + key + the ELSE of if -n \"\$VAR\" 
 assert_rc "negmail: rc 0" 0 plugin_binary_pin "$T/negmail" "$T/negmail/.claude-plugin/plugin.json"
 assert_eq "negmail2 (#91): same wrapper, no binary_version in the manifest → version" "6.1.0|version" "$(plugin_binary_pin "$T/negmail2" "$T/negmail2/.claude-plugin/plugin.json")"
 assert_rc "negmail2: rc 0" 0 plugin_binary_pin "$T/negmail2" "$T/negmail2/.claude-plugin/plugin.json"
-assert_eq "negsingle (#91): the [ -n \"\$VAR\" ] spelling of the same guard" "5.0.0|binary_version" "$(plugin_binary_pin "$T/negsingle" "$T/negsingle/.claude-plugin/plugin.json")"
+assert_rc "negsingle (#91 r3): [ -n \"\$VAR\" ] is not the verbatim block → rc 4" 4 plugin_binary_pin "$T/negsingle" "$T/negsingle/.claude-plugin/plugin.json"
 # spec-example: binary-pin-reading / shapes that stay rc 4
 assert_rc "negbare (#91): unquoted [ -n \$VAR ] is true on an empty VAR, so its else is no guard → rc 4" 4 plugin_binary_pin "$T/negbare" "$T/negbare/.claude-plugin/plugin.json"
 assert_rc "negthen (#91): a second value in the THEN of if -n \"\$VAR\" overwrites a set pin → rc 4" 4 plugin_binary_pin "$T/negthen" "$T/negthen/.claude-plugin/plugin.json"
@@ -895,8 +924,7 @@ assert_rc "negother (#91): the else of if -n on ANOTHER variable is no guard →
 assert_rc "negfirst (#91): \"\" then the only value inside that else → rc 4" 4 plugin_binary_pin "$T/negfirst" "$T/negfirst/.claude-plugin/plugin.json"
 # spec-example: binary-pin-reading / the che-apple-mail-mcp wrapper shape
 assert_eq "negempty (#91 r1): binary_version is \"\" → the wrapper's -n falls back to version" "6.1.0|version" "$(plugin_binary_pin "$T/negempty" "$T/negempty/.claude-plugin/plugin.json")"
-assert_eq "negsingle2 (#91 r1): [ -n \"\$VAR\" ], no binary_version → version" "6.1.0|version" "$(plugin_binary_pin "$T/negsingle2" "$T/negsingle2/.claude-plugin/plugin.json")"
-assert_rc "negsingle2: rc 0" 0 plugin_binary_pin "$T/negsingle2" "$T/negsingle2/.claude-plugin/plugin.json"
+assert_rc "negsingle2 (#91 r3): [ -n \"\$VAR\" ], no binary_version → still not the block, rc 4" 4 plugin_binary_pin "$T/negsingle2" "$T/negsingle2/.claude-plugin/plugin.json"
 # spec-example: binary-pin-reading / shapes that stay rc 4
 assert_rc "negbrace (#91 r1): [[ -n \"\$VAR}\" ]] tests the value plus a literal } — always true, its else never runs → rc 4" 4 plugin_binary_pin "$T/negbrace" "$T/negbrace/.claude-plugin/plugin.json"
 assert_rc "negtwo (#91 r1): two writes in one -n else — the test ran once, the wrapper uses the last → rc 4" 4 plugin_binary_pin "$T/negtwo" "$T/negtwo/.claude-plugin/plugin.json"
@@ -904,11 +932,8 @@ assert_rc "negnestf (#91 r1): the fallback under another condition (-f OPTIONAL_
 assert_rc "negnestfirst (#91 r1): the only value inside if -f nested in the else → rc 4" 4 plugin_binary_pin "$T/negnestfirst" "$T/negnestfirst/.claude-plugin/plugin.json"
 assert_rc "negelif (#91 r1): the final else of if -n … elif … else is no plain -n guard → rc 4" 4 plugin_binary_pin "$T/negelif" "$T/negelif/.claude-plugin/plugin.json"
 assert_rc "negempty: rc 0" 0 plugin_binary_pin "$T/negempty" "$T/negempty/.claude-plugin/plugin.json"
-assert_rc "negsingle: rc 0" 0 plugin_binary_pin "$T/negsingle" "$T/negsingle/.claude-plugin/plugin.json"
-assert_eq "r2braced (#91 r2): [[ -n \"\${VAR}\" ]] is the same guard" "5.0.0|binary_version" "$(plugin_binary_pin "$T/r2braced" "$T/r2braced/.claude-plugin/plugin.json")"
-assert_rc "r2braced: rc 0" 0 plugin_binary_pin "$T/r2braced" "$T/r2braced/.claude-plugin/plugin.json"
-assert_eq "r2unq (#91 r2): [[ -n \$VAR ]] (no word splitting in [[ ]]) is the same guard, fallback read" "6.1.0|version" "$(plugin_binary_pin "$T/r2unq" "$T/r2unq/.claude-plugin/plugin.json")"
-assert_rc "r2unq: rc 0" 0 plugin_binary_pin "$T/r2unq" "$T/r2unq/.claude-plugin/plugin.json"
+assert_rc "r2braced (#91 r3): [[ -n \"\${VAR}\" ]] is not the verbatim block → rc 4" 4 plugin_binary_pin "$T/r2braced" "$T/r2braced/.claude-plugin/plugin.json"
+assert_rc "r2unq (#91 r3): [[ -n \$VAR ]] is not the verbatim block → rc 4" 4 plugin_binary_pin "$T/r2unq" "$T/r2unq/.claude-plugin/plugin.json"
 # spec-example: binary-pin-reading / shapes that stay rc 4
 assert_rc "r2pluseq (#91 r2): VAR+= after the fallback in the same else → rc 4" 4 plugin_binary_pin "$T/r2pluseq" "$T/r2pluseq/.claude-plugin/plugin.json"
 assert_rc "r2printf (#91 r2): printf -v VAR after the fallback in the same else → rc 4" 4 plugin_binary_pin "$T/r2printf" "$T/r2printf/.claude-plugin/plugin.json"
@@ -919,6 +944,17 @@ assert_rc "r2prefixbare (#91 r2): [ -n \$VAR ] || VAR=… in the else → rc 4" 
 assert_rc "r2outerf (#91 r2): the whole -n if/else under an unrelated -f, first read outside → rc 4" 4 plugin_binary_pin "$T/r2outerf" "$T/r2outerf/.claude-plugin/plugin.json"
 assert_rc "r2group (#91 r2): false && { … } around the fallback → rc 4" 4 plugin_binary_pin "$T/r2group" "$T/r2group/.claude-plugin/plugin.json"
 assert_rc "r2later (#91 r2): VAR+= anywhere in a wrapper read through the -n else → rc 4" 4 plugin_binary_pin "$T/r2later" "$T/r2later/.claude-plugin/plugin.json"
+# spec-example: binary-pin-reading / the che-apple-mail-mcp wrapper shape
+assert_eq "r3harmless (#91 r3): the block, plus printf -v / read / unset on OTHER plain names → still read" "6.1.0|version" "$(plugin_binary_pin "$T/r3harmless" "$T/r3harmless/.claude-plugin/plugin.json")"
+assert_rc "r3harmless: rc 0" 0 plugin_binary_pin "$T/r3harmless" "$T/r3harmless/.claude-plugin/plugin.json"
+# spec-example: binary-pin-reading / shapes that stay rc 4
+for d in r3outerwrap r3guardswap r3group r3group2 r3contline r3printfq r3printfcat r3index r3dot r3laterguard r3nameref r3readq r3tail r3grepo r3emptythen r3two; do
+  assert_rc "$d (#91 r3): the verbatim block in a context that can change what it does, or not the block → rc 4" 4 plugin_binary_pin "$T/$d" "$T/$d/.claude-plugin/plugin.json"
+done
+# the fixtures above really differ from negmail where they should (a no-op sed would make an rc-4 test vacuous)
+for d in r3guardswap r3tail r3grepo r3emptythen r3two r3outerwrap r3group r3group2 r3contline; do
+  if cmp -s "$T/negmail/bin/w.sh" "$T/$d/bin/w.sh"; then FAIL=$((FAIL + 1)); echo "  ✗ $d fixture is identical to negmail"; else PASS=$((PASS + 1)); echo "  ✓ $d fixture differs from negmail"; fi
+done
 assert_eq "pdfempty: binary_version present but empty → the wrapper refuses; rc 4 naming the key, NOT the version fallback" "|binary_version" "$(plugin_binary_pin "$T/pdfempty" "$T/pdfempty/.claude-plugin/plugin.json")"
 assert_rc "varlit: variable primary + literal fallback repo in one file → rc 2" 2 plugin_binary_repo "$T/varlit"
 assert_eq "supportlink: a non-release github.com/\$X/issues link does not choose the repo" "acme/real-tool" "$(plugin_binary_repo "$T/supportlink")"
