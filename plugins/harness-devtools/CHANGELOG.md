@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `scripts/resolve-marketplace.sh`：搜尋根底下三層深的 checkout 也會被索引（#85）。原本 `find … -maxdepth 4` 只到兩層深，`che-mcps/mcps/<server>/` 這種位置的 manifest 在第 5 層，`list_marketplaces`、`resolve_marketplace_root`、`find_plugin_marketplace`、`plugin_holders` 都看不到它，`plugin-update` 的 Step 0.1 認不出使用者所在的那一份 checkout。現在 `-maxdepth 5`，並在第 4 層以下只進 `.claude-plugin` 目錄，所以不會整棵樹多走一層（約十萬個檔案的合成目錄樹、GNU find：原本 34ms、單純改成 5 是 175ms、這個寫法 49ms）。四層以上仍然不收。`scripts/test-resolve-marketplace.sh` 加 10 條斷言。
+- `plugin-update` Phase 0.1：plugin 不在任何已註冊的 marketplace 時，abort 印出搜尋的根目錄、範圍（根目錄底下一到三層的 repo，即 find 深度 5）與「把 `MARKETPLACE_SEARCH_ROOT` 設成它上面的目錄再跑」；三段都寫到 stderr，結束碼 1。之前只列出找過的 marketplace 名稱，放在範圍外的 marketplace 看起來就像沒上架（#91）。
+- `scripts/plugin-binary-meta.sh`：pin reader 讀得出 che-apple-mail-mcp 的 wrapper（`DESIRED_VERSION=""`、讀 `binary_version`、在 `if [[ -n "$DESIRED_VERSION" ]]` 的 `else` 裡退回讀 `version`），Phase 0.3 的 Case E 能提議 bump；之前回 rc 4。這個 `else` 只在一個封閉樣板裡讀：測試緊接在上一次寫入之後、外層區塊相同，then 只有對其他名稱的單純賦值，單獨的 `else`，恰好一行 `VAR=…` 接著 `fi`，檔案裡沒有 `VAR+=`、`printf -v VAR`、`read`／`unset`／`local`… `VAR`、`eval`、`source`。其他寫法一律 rc 4，包括沒加引號的 `[ -n $VAR ]`、`"$VAR}"`、同一個 `else` 裡的第二次寫入、同一行的 `else if` 或 `; elif`、賦值前面接條件、外層再包一個 `-f`、巢狀區塊。對本機 296 個 wrapper 比對新舊結果，只有 che-apple-mail-mcp 的 wrapper 改變（rc 4 → rc 0）（#91）。
 
 ## [2.7.0] - 2026-11-22
 
