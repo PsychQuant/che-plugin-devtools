@@ -10,7 +10,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `scripts/resolve-marketplace.sh`：搜尋根底下三層深的 checkout 也會被索引（#85）。原本 `find … -maxdepth 4` 只到兩層深，`che-mcps/mcps/<server>/` 這種位置的 manifest 在第 5 層，`list_marketplaces`、`resolve_marketplace_root`、`find_plugin_marketplace`、`plugin_holders` 都看不到它，`plugin-update` 的 Step 0.1 認不出使用者所在的那一份 checkout。現在 `-maxdepth 5`，並在第 4 層以下只進 `.claude-plugin` 目錄，所以不會整棵樹多走一層（約十萬個檔案的合成目錄樹、GNU find：原本 34ms、單純改成 5 是 175ms、這個寫法 49ms）。四層以上仍然不收。`scripts/test-resolve-marketplace.sh` 加 10 條斷言。
 - `plugin-update` Phase 0.1：plugin 不在任何已註冊的 marketplace 時，abort 印出搜尋的根目錄、範圍（根目錄本身與底下一到三層的 repo，即 find 深度 5）與「把 `MARKETPLACE_SEARCH_ROOT` 設成它上面的目錄再跑」；都寫到 stderr，結束碼 1。之前只列出找過的 marketplace 名稱，放在範圍外的 marketplace 看起來就像沒上架（#91）。
-- `scripts/plugin-binary-meta.sh`：pin reader 讀得出 che-apple-mail-mcp 的 wrapper（`DESIRED_VERSION=""`、讀 `binary_version`、在 `if [[ -n "$DESIRED_VERSION" ]]` 的 `else` 裡退回讀 `version`），Phase 0.3 的 Case E 能提議 bump；之前回 rc 4。只認那一段的逐字寫法（空白正規化）：在頂層、前一行不延續到它、檔案裡只有一段，這段以外 `DESIRED_VERSION` 只以 `$DESIRED_VERSION`／`${DESIRED_VERSION…}` 出現，沒有 `eval`、`source`、`.` 命令或 nameref，`printf -v` 與 `read` 的目標都是單純名稱。其他寫法的 `-n` `else` 照舊回 rc 4：verify 三輪找到的變體（`+=`、`printf -v`、同一行的 `else if`、賦值前後接命令、外層再包一個 `-f`、群組、`grep -o`…）都會讓「任何 `-n` 的 `else`」這類規則讀出 wrapper 不會用的 pin。對本機 296 個 wrapper 比對新舊結果，只有 che-apple-mail-mcp 的 wrapper 改變（rc 4 → rc 0）（#91）。
 
 ## [2.7.0] - 2026-11-22
 

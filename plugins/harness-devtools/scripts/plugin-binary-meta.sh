@@ -528,91 +528,6 @@ def manifest_vars(lines):
     return ok
 
 
-# ---- #91: the che-apple-mail-mcp wrapper, read through ONE verbatim block -------------------------------------------------
-# Its fallback sits in the else of `if [[ -n "$DESIRED_VERSION" ]]`, which the shape rules above reject. Verify rounds 1-3 of #91
-# showed that admitting "an -n else" as a rule lets writes and conditions this reader cannot see through (+=, printf -v, same-line
-# else if, prefixed or backgrounded assignments, an outer -f on another file, groups, a `grep -o` that reads nothing). So the else
-# is read only as this exact block (whitespace runs collapsed; none of its quoted strings contains whitespace), at top level,
-# and only when nothing else in the file can write the pin. Anything else keeps the shape rules, which reject that else (rc 4).
-MAIL_BLOCK = [
-    'DESIRED_VERSION=""',
-    'HAS_BINARY_VERSION=false',
-    'if [[ -f "$PLUGIN_JSON" ]]; then',
-    'DESIRED_VERSION=$(grep -oE \'"binary_version":[[:space:]]*"[^"]+"\' "$PLUGIN_JSON" 2>/dev/null | head -1 | cut -d\'"\' -f4 || true)',
-    'if [[ -n "$DESIRED_VERSION" ]]; then',
-    'HAS_BINARY_VERSION=true',
-    'else',
-    'DESIRED_VERSION=$(grep -oE \'"version":[[:space:]]*"[^"]+"\' "$PLUGIN_JSON" 2>/dev/null | head -1 | cut -d\'"\' -f4 || true)',
-    'fi',
-    'fi',
-]
-BLOCK_KEYS = ('binary_version', 'version')       # the order the block reads them: the second only while the first is empty
-BARE_PIN = re.compile(r'(?<![$\w])(?<!\$\{)DESIRED_VERSION(?!\w)')   # the pin name not as $DESIRED_VERSION / ${DESIRED_VERSION…}
-OPENS = re.compile(r'(&&|\|\||\||[{(;]|\bthen|\bdo|\belse|\bin)$')    # a line ending here continues into the next or opens a block
-LOADS = re.compile(r'\beval\b|\bsource\b|(^|[;&|(]|\bthen|\bdo|\belse)\s*\.\s|\b(declare|typeset|local|export)\s+(-\w+\s+)*-\w*n')
-TARGETS = re.compile(r'\bprintf\s+(\S+)\s+(\S+)|\bread\b([^<>;&|]*)')
-
-
-def norm(l):
-    return ' '.join(l.split())
-
-
-def mail_block(lines, stacks):
-    """None when the file holds no MAIL_BLOCK (the shape rules decide), else 'ok' or a reason to answer rc 4."""
-    code = [k for k, l in enumerate(lines) if l.strip()]
-    hits = [i for i in range(len(code)) if norm(lines[code[i]]) == MAIL_BLOCK[0]
-            and [norm(lines[k]) for k in code[i:i + len(MAIL_BLOCK)]] == MAIL_BLOCK]
-    if not hits:
-        return None
-    if len(hits) > 1:
-        return 'two blocks'
-    i = hits[0]
-    span = set(code[i:i + len(MAIL_BLOCK)])
-    if stacks[code[i]]:
-        return 'not at top level'
-    if i > 0 and OPENS.search(lines[code[i - 1]].strip()):
-        return 'the line before continues into it'
-    for k in code[:i]:                              # a group or subshell opened on a line of its own context is not tracked
-        t = lines[k].strip()
-        if (t.endswith('{') or t.endswith('(')) and t not in ('{', '(') and not FUNC_DEF.match(t):
-            return 'an untracked block before it'
-    rest = '\n'.join(l for k, l in enumerate(lines) if k not in span)
-    if BARE_PIN.search(rest):
-        return 'the pin is named outside the block'
-    if LOADS.search(rest):
-        return 'eval / source / . / a nameref'
-    for m in TARGETS.finditer(rest):
-        if m.group(1) is not None:
-            if m.group(1).strip('\'"') == '-v' and not re.match(r'^[A-Za-z_]\w*$', m.group(2)):
-                return 'printf -v with a target that is not a plain name'
-        else:
-            words = [w for w in m.group(3).split() if not w.startswith('-')]
-            if any(not re.match(r'^[A-Za-z_]\w*$', w) for w in words):
-                return 'read with a target that is not a plain name'
-    if 'PLUGIN_JSON' not in MANIFEST_OK:
-        return 'PLUGIN_JSON is not the plugin manifest'
-    return 'ok'
-
-
-def mail_block_pin(manifest, base):
-    if not manifest:
-        print('|binary_version'); return 4
-    try:
-        data = json.load(open(manifest, encoding='utf-8'))
-    except Exception:
-        print('|binary_version'); return 4
-    if not isinstance(data, dict):
-        print('|binary_version'); return 4
-    for key in BLOCK_KEYS:
-        v = data.get(key)
-        v = v if isinstance(v, str) else ''
-        if v:
-            if not pin_ok(v):
-                print('|%s' % key); return 3
-            print('%s|%s' % (v, key)); return 0
-    print('|binary_version'); return 4
-
-
 def mode_pin(path, manifest, rel_re):
     base = path.rsplit('/', 1)[-1]
     if not re.match(r'^[A-Za-z0-9_][A-Za-z0-9._-]*$', base):
@@ -652,15 +567,9 @@ def mode_pin(path, manifest, rel_re):
                 print('|%s' % m.group(1)); return 4
             print('|none'); return 1            # every download is /releases/latest (or a tag-less gh download): no pin
         var = pvars[0]
-    stacks = block_stacks(lines)
-    if var == 'DESIRED_VERSION':
-        mb = mail_block(lines, stacks)
-        if mb == 'ok':
-            return mail_block_pin(manifest, base)
-        if mb is not None:
-            print(U); return 4                  # the block is there, but something around it can change what it does (#91)
     g_same, g_cond = guard_res(var)
     ASSIGN = re.compile(r'(?<![^\s;&|{(])(?:export\s+|local\s+)?' + var + r'=')
+    stacks = block_stacks(lines)
     elems, seen = [], False
     for k, l in enumerate(lines):
         for m in ASSIGN.finditer(l):
@@ -817,9 +726,6 @@ _pbm_file_pin() {
   # a function body, `if [[ -f "$X" ]]; then`, `if grep -q '"KEY"'` around a read of KEY, the -z guard, that `else`.
   # Anything else (an `if uname` / `case` / `[ -n "$X" ] &&` value, two unguarded values, `$(…) || "1.0.0"`, an opaque value,
   # a non-x.y.z literal, a reset to "" after a value, a literal version in the URL) → rc 4. Indentation alone means nothing.
-  # One exception, read verbatim (#91): the che-apple-mail-mcp block (`DESIRED_VERSION=""` … the else of
-  # `if [[ -n "$DESIRED_VERSION" ]]` reading `version` … `fi`), whitespace-normalised, at top level, with nothing else in the
-  # file able to write the pin — see MAIL_BLOCK / mail_block in the reader. Any other -n else stays rc 4.
   local file="$1" manifest="${2:-}" out rc
   out=$(_pbm_core pin "$file" "$manifest" "$_PBM_RELEASE_RE"); rc=$?
   case "$rc" in
