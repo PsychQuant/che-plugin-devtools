@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `scripts/resolve-marketplace.sh`：搜尋根底下三層深的 checkout 也會被索引（#85）。原本 `find … -maxdepth 4` 只到兩層深，`che-mcps/mcps/<server>/` 這種位置的 manifest 在第 5 層，`list_marketplaces`、`resolve_marketplace_root`、`find_plugin_marketplace`、`plugin_holders` 都看不到它，`plugin-update` 的 Step 0.1 認不出使用者所在的那一份 checkout。現在 `-maxdepth 5`，並在第 4 層以下只進 `.claude-plugin` 目錄，所以不會整棵樹多走一層（約十萬個檔案的合成目錄樹、GNU find：原本 34ms、單純改成 5 是 175ms、這個寫法 49ms）。四層以上仍然不收。`scripts/test-resolve-marketplace.sh` 加 10 條斷言。
+- `plugin-update` Phase 2.5 信號 4：README 用反引號包住、不帶斜線的 `<plugin>:<name>`（skill 清單顯示的形式，例如 `flow:flow-draft`）也算提到這個 skill / agent / command（#82 第一點）。原本只認反引號裸名、`/name`、`/plugin:name`、`@name`、`- **name**`，這種寫法每次發布都被回報為 README 沒提到。#82 第二點（lock 檔釘住、由 hook 下載的 CLI 在 Phase 5 Step 1.5 的驗證）未處理。`scripts/test-plugin-update-fences.sh` 加 12 條斷言（skill 兩個案例、agent 與 command 各一個，每個案例 bash 半、zsh 半與 zsh glob 檢查三條）。
 
 ## [2.7.0] - 2026-11-22
 

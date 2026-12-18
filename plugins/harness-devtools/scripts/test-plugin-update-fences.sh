@@ -198,6 +198,24 @@ run_both "…and the conclusion line says stale" 'GIT_OK=true' nobin "→ Phase 
 printf '# nobin\n\nv1.0.0 — `s` `t`\n' > "$T/dev/fx-mp/plugins/nobin/README.md"
 ( cd "$T/dev/fx-mp" && git add -A && git -c user.name=t -c user.email=t@t commit -qm readme2 ) 2>/dev/null
 run_both "README mentioning every component and the version is FRESH (with the unevaluated signals named)" 'GIT_OK=true' nobin "✅ Phase 2.5: README fresh（已評估的信號通過；未評估： 3(無 CHANGELOG.md) 5(無 tool count 可比) 6(無 Version History 或無 git)）"
+# #82 part 1: a backtick-quoted `plugin:skill` (no slash, the form the skill list shows) mentions the skill
+printf '# nobin\n\nv1.0.0 — `nobin:s` `nobin:t`\n' > "$T/dev/fx-mp/plugins/nobin/README.md"
+( cd "$T/dev/fx-mp" && git add -A && git -c user.name=t -c user.email=t@t commit -qm readme3 ) 2>/dev/null
+run_both "README naming the skills as \`nobin:s\` \`nobin:t\` is FRESH (#82)" 'GIT_OK=true' nobin "✅ Phase 2.5: README fresh"
+printf '# nobin\n\nv1.0.0 — `nobin:s` `nobin:tt`\n' > "$T/dev/fx-mp/plugins/nobin/README.md"
+( cd "$T/dev/fx-mp" && git add -A && git -c user.name=t -c user.email=t@t commit -qm readme4 ) 2>/dev/null
+run_both "…but \`nobin:tt\` does not mention t (#82)" 'GIT_OK=true' nobin "signal-4: README missing 1 components: skill:t"
+# …and the same form for an agent and a command (skills named the old way, so only the new branch can match them)
+mkdir -p "$T/dev/fx-mp/plugins/nobin/agents"; printf '# rev\n' > "$T/dev/fx-mp/plugins/nobin/agents/rev.md"
+printf '# nobin\n\nv1.0.0 — `s` `t` `nobin:rev`\n' > "$T/dev/fx-mp/plugins/nobin/README.md"
+( cd "$T/dev/fx-mp" && git add -A && git -c user.name=t -c user.email=t@t commit -qm readme5 ) 2>/dev/null
+run_both "README naming the agent as \`nobin:rev\` is FRESH (#82)" 'GIT_OK=true' nobin "✅ Phase 2.5: README fresh"
+mkdir -p "$T/dev/fx-mp/plugins/nobin/commands"; printf '# go\n' > "$T/dev/fx-mp/plugins/nobin/commands/go.md"
+printf '# nobin\n\nv1.0.0 — `s` `t` `nobin:rev` `nobin:go`\n' > "$T/dev/fx-mp/plugins/nobin/README.md"
+( cd "$T/dev/fx-mp" && git add -A && git -c user.name=t -c user.email=t@t commit -qm readme6 ) 2>/dev/null
+run_both "README naming the command as \`nobin:go\` is FRESH (#82)" 'GIT_OK=true' nobin "✅ Phase 2.5: README fresh"
+rm -r "$T/dev/fx-mp/plugins/nobin/agents" "$T/dev/fx-mp/plugins/nobin/commands"
+( cd "$T/dev/fx-mp" && git add -A && git -c user.name=t -c user.email=t@t commit -qm no-agent-command ) 2>/dev/null
 rm "$T/dev/fx-mp/plugins/nobin/README.md"
 run_both "missing README is reported as its own state" 'GIT_OK=true' nobin "沒有 README.md"
 echo
