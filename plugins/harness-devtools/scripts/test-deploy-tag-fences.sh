@@ -261,6 +261,31 @@ run bash "$W" "$T/stage.sh"
 same "a newly created CHANGELOG.md is committed" "$(git -C "$W" show HEAD:CHANGELOG.md 2>/dev/null)" first
 same "an unrelated new file is not committed" "$(git -C "$W" ls-tree --name-only HEAD scratch.txt)" ""
 same "an untracked package.json this release did not create is not committed (verify R4)" "$(git -C "$W" ls-tree --name-only HEAD package.json)" ""
+# #45: cli-deploy Phase 0 Step 3's tag fallback only reads version tags (v<digit>…), not the nearer idd-* tags
+echo "cli-deploy Phase 0 Step 3 tag fallback (#45)"
+hasnt "cli-deploy: every git describe --tags is limited to version tags with --match" "$(grep 'git describe --tags' "$PLUGIN_ROOT/skills/cli-deploy/SKILL.md" | grep -v -- "--match 'v\[0-9\]\*'")" 'git describe'
+fence cli-deploy "Phase 0 Step 3" "$T/d45.sh"
+git init -q -b main "$T/d45"; W="$T/d45"
+put "$W" a.txt 1; ci "$W"; git -C "$W" tag v1.2.0
+put "$W" a.txt 2; ci "$W"; git -C "$W" tag idd-45-baseline; git -C "$W" tag -a idd-45-verified -m v
+for sh in $SHELLS; do
+  run "$sh" "$W" "$T/d45.sh"
+  has "a v1.2.0 tag behind nearer idd-* tags → 1.2.0 ($sh)" "$OUT" "目前版本 1.2.0（取自 tag v1.2.0）"
+  hasnt "…not the idd tag ($sh)" "$OUT" "idd-45"
+done
+git init -q -b main "$T/d45i"; W="$T/d45i"
+put "$W" a.txt 1; ci "$W"; git -C "$W" tag idd-7-baseline
+run bash "$W" "$T/d45.sh"
+has "only idd-* tags → no version tag, the default 0.1.0" "$OUT" "找不到可用的版號 tag"
+hasnt "…and the idd tag is not a version" "$OUT" "idd-7"
+git init -q -b main "$T/d45q"; W="$T/d45q"
+put "$W" a.txt 1; ci "$W"; git -C "$W" tag "v1.0'x"
+run bash "$W" "$T/d45.sh"
+has "a v-tag with a character outside 0-9 A-Z a-z . + - is not taken as the version" "$OUT" "找不到可用的版號 tag"
+git init -q -b main "$T/d45n"; W="$T/d45n"
+put "$W" a.txt 1; ci "$W"
+run bash "$W" "$T/d45.sh"
+has "no tags at all → the default 0.1.0" "$OUT" "找不到可用的版號 tag"
 
 echo "plugin-deploy Step 7.5"
 mk pd; W="$T/pd"
