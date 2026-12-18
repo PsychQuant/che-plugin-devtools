@@ -334,8 +334,139 @@ def value_at(s, i):
 
 
 MANIFEST_OK = set()      # filled per file: variables whose every assignment ends in /.claude-plugin/plugin.json (+ an unassigned PLUGIN_JSON)
-STAGE_OK = [re.compile(r'^head\s+(-1|-n\s*1)$'), re.compile(r'^cut\s+-d\s*(\'"\'|\\")\s*-f\s*4$'),
-            re.compile(r'^sed\s+-E\s+\'s/\.\*"\(\[\^"\]\+\)"\$/\\1/\'$')]
+STAGE_OK = [('head', re.compile(r'^head\s+(-1|-n\s*1)$')), ('cut', re.compile(r'^cut\s+-d\s*(\'"\'|\\")\s*-f\s*4$')),
+            ('sed', re.compile(r'^sed\s+-E\s+\'s/\.\*"\(\[\^"\]\+\)"\$/\\1/\'$'))]
+# the corpus pipelines after the grep: an optional `head -1`, then exactly one step that takes the value out (#94 point 2:
+# `| head -1` alone leaves the whole `"key": "x"` match in the variable)
+STAGE_SEQ = (('cut',), ('sed',), ('head', 'cut'), ('head', 'sed'))
+# grep -o WITHOUT -E reads a BRE: there `+ ? | ( ) { }` are literal characters (and `\+` …are GNU extensions), so `[^"]+`
+# reads nothing. A pattern with one of these characters is not read; neither is one whose `^` is not first, whose `$` is not
+# last or whose `*` comes first (after an optional `^`): in a BRE those are literal characters, in python anchors and a
+# quantifier. Only what is left means the same in both (#94 point 2)
+BRE_DIFF = re.compile(r'[+?|(){}\\]')
+POSIX_CLS = {'space': r' \t\n\r\f\v', 'blank': r' \t', 'digit': '0-9', 'alpha': 'A-Za-z', 'alnum': '0-9A-Za-z',
+             'upper': 'A-Z', 'lower': 'a-z', 'xdigit': '0-9A-Fa-f'}
+# the ASCII members above are the C locale's; in a UTF-8 locale (macOS's default) a class also takes non-ASCII characters
+# (U+3000 for space, 中 for alpha …), which the translation does not. A class is therefore refused when the manifest holds a
+# non-ASCII character python files under it (a superset of glibc's: refusing too often is the safe side); digit and xdigit
+# stay ASCII in every locale (#93)
+POSIX_WIDE = {'space': str.isspace, 'blank': str.isspace, 'alpha': str.isalpha, 'alnum': str.isalnum,
+              'upper': str.isupper, 'lower': str.islower}
+
+
+def ere_to_py(p, ere, text=''):
+    r"""the wrapper's grep pattern as a python regex, for a closed subset: literals, `.`, `^ $`, `* + ?`, `{m,n}`, bracket
+    expressions with ranges and the POSIX classes above, `\` before punctuation. Groups and `|` are refused (POSIX takes the
+    leftmost-LONGEST match, python the leftmost-first: they can differ), and so is anything else → None (#93).
+    Also refused: a quantifier right after another (`*?` `+?` `??` `}?` are lazy in python and `*+` `++` possessive in 3.11+,
+    while a POSIX grep reads them as a greedy repeat made optional or repeated again), a quantifier with nothing before it,
+    and `\<` `\>` `` \` `` `\'` (GNU and BSD grep read them as word and buffer anchors, not as literal characters)."""
+    if not p or (not ere and BRE_DIFF.search(p)):
+        return None
+    out, i, n = [], 0, len(p)
+    quant_ok = False                        # True right after an atom a quantifier may follow
+    while i < n:
+        c = p[i]
+        if c in '*+?{':                     # a BRE's leading `*` (literal there) lands here too
+            if not quant_ok:
+                return None
+            quant_ok = False
+        elif c in '^$':                     # a BRE anchors only at the very start / end; elsewhere they are literals
+            if not ere and ((c == '^' and i > 0) or (c == '$' and i < n - 1)):
+                return None
+            quant_ok = False
+        else:
+            quant_ok = True
+        if c == '[':
+            j, items, first = i + 1, [], True
+            neg = j < n and p[j] == '^'
+            j += 1 if neg else 0
+            while True:
+                if j >= n:
+                    return None
+                d = p[j]
+                if d == ']' and not first:
+                    break
+                first = False
+                if p.startswith('[:', j):
+                    k = p.find(':]', j + 2)
+                    if k < 0 or p[j + 2:k] not in POSIX_CLS:
+                        return None
+                    wide = POSIX_WIDE.get(p[j + 2:k])
+                    if wide and any(not ch.isascii() and wide(ch) for ch in text):
+                        return None
+                    items.append(POSIX_CLS[p[j + 2:k]]); j = k + 2; continue
+                if d == '[' and j + 1 < n and p[j + 1] in '.=':
+                    return None
+                if j + 2 < n and p[j + 1] == '-' and p[j + 2] != ']':
+                    a, b = d, p[j + 2]
+                    if not (a.isalnum() and b.isalnum() and a.isascii() and b.isascii() and a <= b):
+                        return None
+                    items.append(a + '-' + b); j += 3; continue
+                items.append(re.escape(d)); j += 1
+            out.append('[' + ('^' if neg else '') + ''.join(items) + ']'); i = j + 1; continue
+        if c == '\\':
+            if i + 1 < n and not p[i + 1].isalnum() and p[i + 1].isascii() and p[i + 1] not in '<>`\'':
+                out.append(re.escape(p[i + 1])); i += 2; continue
+            return None
+        if c in '.^$*+?':
+            out.append(c); i += 1; continue
+        if c == '{':
+            m = re.match(r'\{[0-9]+(,[0-9]*)?\}', p[i:])
+            if not m:
+                return None
+            out.append(m.group(0)); i += len(m.group(0)); continue
+        if c in '()|}':
+            return None
+        out.append(re.escape(c)); i += 1
+    try:
+        return re.compile(''.join(out))
+    except re.error:
+        return None
+
+
+def grep_lines(text):
+    return text.split('\n')
+
+
+def run_read(spec, text):
+    """what the wrapper's `$(grep -o … | [head -1 |] cut/sed)` leaves in its variable, from the manifest TEXT (#93: the
+    value is the grep's, not json.load's); None when the pattern is outside the subset ere_to_py reads."""
+    rx = ere_to_py(spec['pat'], spec['ere'], text)
+    if rx is None:
+        return None
+    out = [m.group(0) for l in grep_lines(text) for m in rx.finditer(l) if m.group(0)]   # grep -o: non-empty matches
+    for st in spec['stages']:
+        if st == 'head':
+            out = out[:1]
+        elif st == 'cut':                       # cut prints a line with no delimiter whole
+            out = [(l.split('"')[3] if len(l.split('"')) > 3 else '') if '"' in l else l for l in out]
+        else:
+            out = [re.sub(r'^.*"([^"]+)"$', r'\1', l, count=1) for l in out]
+    return '\n'.join(out).rstrip('\n')     # $(…) drops trailing newlines
+
+
+GREP_Q = re.compile(r'^grep\s+-q(E?)\s+\'([^\']*)\'\s+"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?(\s+2>/dev/null)?$')
+
+
+def grep_q(cond, text):
+    """`if grep -q[E] '<pat>' "$MANIFEST"`: True / False as the wrapper's grep answers it, None when it cannot be read (#93)."""
+    m = GREP_Q.match(cond)
+    if not m or m.group(3) not in MANIFEST_OK:
+        return None
+    rx = ere_to_py(m.group(2), m.group(1) == 'E', text)
+    if rx is None:
+        return None
+    return any(rx.search(l) for l in grep_lines(text))
+
+
+def cond_var(cond):
+    """the variable an `if [[ -f "$X" ]]` / `if grep -q … "$X"` condition names, or None."""
+    m = MANIFEST_EXISTS.match(cond)
+    if m:
+        return m.group(1)
+    m = GREP_Q.match(cond)
+    return m.group(3) if m else None
 
 
 def split_pipe(t):
@@ -356,25 +487,34 @@ def split_pipe(t):
 
 
 def manifest_read(text):
-    """the exact corpus shape `$(grep -o[E] '<…"KEY"…>' "$MANIFEST" [2>/dev/null] [| head -1] [| cut -d'"' -f4 | sed …] [|| true])`
-    over a manifest variable → KEY; anything else → None (#22 verify R11: a key string in an assignment is not a manifest read)."""
+    """the exact corpus shape `$(grep -o[E] '<…"KEY"…>' "$MANIFEST" [2>/dev/null] [| head -1] | cut -d'"' -f4 | sed … [|| true])`
+    over a manifest variable → {key, pat, ere, var, stages}; anything else → None (#22 verify R11: a key string in an
+    assignment is not a manifest read). The value is later read by running that pattern over the manifest text (#93)."""
     if not (text.startswith('$(') and text.endswith(')')):
         return None
     body = re.sub(r'\s*\|\|\s*true\s*$', '', text[2:-1].strip())
     stages = split_pipe(body)
-    m = re.match(r'^grep\s+-oE?\s+\'([^\']*)\'\s+"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?(\s+2>/dev/null)?$', stages[0])
-    if not m or m.group(2) not in MANIFEST_OK:
+    m = re.match(r'^grep\s+-o(E?)\s+\'([^\']*)\'\s+"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?(\s+2>/dev/null)?$', stages[0])
+    if not m or m.group(3) not in MANIFEST_OK:
         return None
-    k = KEY_RE.search(m.group(1))
-    if not k or not stages[1:] or not all(any(rx.match(st) for rx in STAGE_OK) for st in stages[1:]):
+    if not m.group(1) and BRE_DIFF.search(m.group(2)):
+        return None                             # grep -o (BRE) with characters that mean something else there (#94 point 2)
+    k = KEY_RE.search(m.group(2))
+    kinds = []
+    for st in stages[1:]:
+        kind = next((name for name, rx in STAGE_OK if rx.match(st)), None)
+        if kind is None:
+            return None
+        kinds.append(kind)
+    if not k or tuple(kinds) not in STAGE_SEQ:
         return None
-    return k.group(1)
+    return {'key': k.group(1), 'pat': m.group(2), 'ere': bool(m.group(1)), 'var': m.group(3), 'stages': tuple(kinds)}
 
 
 def classify(text):
-    key = manifest_read(text)
-    if key:
-        return ('key', key)
+    spec = manifest_read(text)
+    if spec:
+        return ('key', spec)
     inner = text
     if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in '\'"':
         inner = inner[1:-1]
@@ -436,12 +576,16 @@ def block_stacks(lines):
 
 
 def guard_res(var):
+    """the only-if-empty guards: the WHOLE text before the value on its line is `[ -n "$VAR" ] ||` or `[ -z "$VAR" ] &&`
+    (#94 point 4: `false && [ -z … ] &&` and `! [ -z … ] &&` end the same way), and an `if [[ -z "$VAR" ]]` condition."""
     dv = r'"?\$\{?' + var + r'\}?"?'
-    return (re.compile(r'(\[\[?\s+-n\s+' + dv + r'\s+\]\]?\s*\|\||\[\[?\s+-z\s+' + dv + r'\s+\]\]?\s*&&)\s*$'),
-            re.compile(r'^\[\[?\s+-z\s+' + dv + r'\s+\]\]?$'))
+    def test(op):
+        return r'(\[\[\s+-' + op + r'\s+' + dv + r'\s+\]\]|\[\s+-' + op + r'\s+' + dv + r'\s+\])'
+    return (re.compile(r'^\s*(' + test('n') + r'\s*\|\||' + test('z') + r'\s*&&)\s*$'),
+            re.compile(r'^' + test('z') + r'$'))
 
 
-MANIFEST_EXISTS = re.compile(r'^\[\[?\s+-[fr]\s+"?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"?\s+\]\]?$')
+MANIFEST_EXISTS = re.compile(r'^\[\[?\s+-[fr]\s+"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?\s+\]\]?$')
 FUNC_DEF = re.compile(r'^(function\s+' + NAME + r'(\s*\(\))?|' + NAME + r'\s*\(\))\s*\{\s*$')
 
 
@@ -452,8 +596,9 @@ def frame_ok(fr, zcond):
         return True
     if fr[0] in ('if', 'else'):
         c = fr[1]
-        if fr[0] == 'if' and (MANIFEST_EXISTS.match(c) or zcond.match(c)):
-            return True
+        me = MANIFEST_EXISTS.match(c)
+        if fr[0] == 'if' and ((me and me.group(1) in MANIFEST_OK) or zcond.match(c)):
+            return True                         # #94 point 1: `if [[ -f "$X" ]]` only for a variable that names the manifest
         if c.startswith('grep -q') and KEY_RE.search(c.replace("'", '')):
             return True
     return False
@@ -462,6 +607,10 @@ def frame_ok(fr, zcond):
 def grep_key(cond):
     m = KEY_RE.search(cond.replace("'", '')) if cond.startswith('grep -q') else None
     return m.group(1) if m else None
+
+
+VALUE_END = re.compile(r'^\s*(;\s*)?(#.*)?$')   # after a value: nothing, a `;`, a comment (#94 point 3)
+DERIVED = re.compile(r'^("v?\$(DESIRED_VERSION|\{DESIRED_VERSION\})"|v?\$(DESIRED_VERSION|\{DESIRED_VERSION\}))$')
 
 
 GH_ARG_FLAGS = {'--repo', '-R', '-p', '--pattern', '-D', '--dir', '-O', '--output', '-A', '--archive'}
@@ -553,8 +702,8 @@ def mode_pin(path, manifest, rel_re):
             for l in lines:
                 for m in re.finditer(r'(?<![^\s;&|{(])(?:export\s+|local\s+)?' + vname + r'=', l):
                     vals.append(value_at(l, m.end())[0])
-            if vals and all(re.search(r'\$\{?DESIRED_VERSION\}?', v) for v in vals):
-                derived.add(vname)
+            if vals and all(DERIVED.match(v) for v in vals):
+                derived.add(vname)              # exactly (v)$DESIRED_VERSION: `v${DESIRED_VERSION}-beta` is not (#94 point 5)
         if not pvars or any(v != 'DESIRED_VERSION' and v not in derived for v in pvars):
             print(U); return 4
         var = 'DESIRED_VERSION'
@@ -577,10 +726,16 @@ def mode_pin(path, manifest, rel_re):
             frames = stacks[k]
             if not all(frame_ok(fr, g_cond) for fr in frames):
                 print(U); return 4              # inside a block we do not recognise, at ANY level (keyword stack, not indentation)
-            text, _ = value_at(l, m.end())
+            text, vend = value_at(l, m.end())
+            if not VALUE_END.match(l[vend:]):
+                print(U); return 4              # `VAR=x cmd` (temporary env), `VAR=x &`, `VAR=x ||` … (#94 point 3)
             kind, val = classify(text)
             pre = l[:m.start()]
             inner = frames[-1] if frames else None
+            fvars = [cond_var(fr[1]) for fr in frames if fr[0] in ('if', 'else') and cond_var(fr[1])]
+            if kind == 'key' and any(v != val['var'] for v in fvars):
+                print(U); return 4              # `if [[ -f "$A" ]]` / `if grep -q … "$A"` around a read of "$B" (#94 point 1)
+            qconds = [fr[1] for fr in frames if fr[0] in ('if', 'else') and grep_key(fr[1])]
             if kind == 'empty':
                 if elems or pre.strip():
                     print(U); return 4
@@ -591,7 +746,7 @@ def mode_pin(path, manifest, rel_re):
                 gk = grep_key(inner[1]) if inner and inner[0] in ('if', 'else') else None
                 if inner and inner[0] == 'else':
                     print(U); return 4          # a FIRST value only in an else branch
-                if gk and (kind != 'key' or val != gk):
+                if gk and (kind != 'key' or val['key'] != gk):
                     print(U); return 4          # `if grep -q KEY` around something other than a read of KEY
                 g = 'first'
             elif g_same.search(pre):
@@ -600,20 +755,20 @@ def mode_pin(path, manifest, rel_re):
                 print(U); return 4
             elif inner and inner[0] == 'if' and g_cond.match(inner[1]):
                 g = 'empty'
-            elif inner and inner[0] == 'else' and elems[-1][0] == 'key' and grep_key(inner[1]) == elems[-1][1]:
-                g = ('absent', elems[-1][1])
+            elif inner and inner[0] == 'else' and elems[-1][0] == 'key' and grep_key(inner[1]) == elems[-1][1]['key']:
+                g = ('absent', elems[-1][1]['key'])
             else:
                 print(U); return 4              # a second value with no recognised only-if-empty guard
-            elems.append((kind, val, g))
+            elems.append((kind, val, g, qconds))
     if not seen or not elems:
         print(U); return 4
     for e in elems:
         if e[0] in ('opaque', 'bad'):
             m = re.search(r'(?<![A-Za-z0-9_])(binary_version|binaryVersion)(?![A-Za-z0-9_])', e[1])
             print('|%s' % m.group(1) if m else U); return 4
-    first_key = next((e[1] for e in elems if e[0] == 'key'), '')
-    data = None
-    for kind, val, g in elems:
+    first_key = next((e[1]['key'] for e in elems if e[0] == 'key'), '')
+    data = text = None
+    for kind, val, g, qconds in elems:
         if isinstance(g, tuple) and isinstance(data, dict) and g[1] in data:
             print('|%s' % g[1]); return 4       # `else` taken only when KEY is absent; KEY present but empty → wrapper refuses
         if kind == 'lit':
@@ -622,13 +777,22 @@ def mode_pin(path, manifest, rel_re):
             print('|%s' % first_key); return 4
         if data is None:
             try:
-                data = json.load(open(manifest, encoding='utf-8'))
+                text = open(manifest, encoding='utf-8', newline='').read()   # keep a \r: grep keeps it (#93)
+                data = json.loads(text)
             except Exception:
                 print('|%s' % first_key); return 4
             if not isinstance(data, dict):
                 print('|%s' % first_key); return 4
-        v = data.get(val)
+        key = val['key']
+        for qcond in qconds:                    # `if grep -q '"KEY"…'` (or its else): the wrapper's grep picks the branch,
+            qkey = grep_key(qcond)              # json.load must agree that KEY is there / not there (#93)
+            if grep_q(qcond, text) is not (qkey in data):
+                print('|%s' % qkey); return 4
+        v = data.get(key)
         v = v if isinstance(v, str) else ''
+        if run_read(val, text) != v:            # the wrapper's grep reads something else (or nothing, or cannot be read) (#93)
+            print('|%s' % key); return 4
+        val = key
         if v:
             if not pin_ok(v):
                 print('|%s' % val); return 3
@@ -726,6 +890,12 @@ _pbm_file_pin() {
   # a function body, `if [[ -f "$X" ]]; then`, `if grep -q '"KEY"'` around a read of KEY, the -z guard, that `else`.
   # Anything else (an `if uname` / `case` / `[ -n "$X" ] &&` value, two unguarded values, `$(…) || "1.0.0"`, an opaque value,
   # a non-x.y.z literal, a reset to "" after a value, a literal version in the URL) → rc 4. Indentation alone means nothing.
+  # A manifest read's value is what ITS grep pattern reads from the manifest text, run through its `head -1` / `cut` / `sed`
+  # (a closed ERE subset), and json.load must read the same; an `if grep -q '"KEY"…'` branch must agree with json.load on
+  # whether KEY is there. Any disagreement, or a pattern outside the subset → rc 4 (#93). Nothing may follow a value on its
+  # line but `;` or a comment, a same-line guard is the whole prefix, `if [[ -f "$X" ]]` names the manifest the read inside
+  # it uses, grep -o without -E only for a pattern that means the same in BRE, and a tag variable is exactly
+  # `v$DESIRED_VERSION` / `$DESIRED_VERSION` (#94).
   local file="$1" manifest="${2:-}" out rc
   out=$(_pbm_core pin "$file" "$manifest" "$_PBM_RELEASE_RE"); rc=$?
   case "$rc" in
