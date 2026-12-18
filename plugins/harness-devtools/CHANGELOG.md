@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `scripts/resolve-marketplace.sh`：搜尋根底下三層深的 checkout 也會被索引（#85）。原本 `find … -maxdepth 4` 只到兩層深，`che-mcps/mcps/<server>/` 這種位置的 manifest 在第 5 層，`list_marketplaces`、`resolve_marketplace_root`、`find_plugin_marketplace`、`plugin_holders` 都看不到它，`plugin-update` 的 Step 0.1 認不出使用者所在的那一份 checkout。現在 `-maxdepth 5`，並在第 4 層以下只進 `.claude-plugin` 目錄，所以不會整棵樹多走一層（約十萬個檔案的合成目錄樹、GNU find：原本 34ms、單純改成 5 是 175ms、這個寫法 49ms）。四層以上仍然不收。`scripts/test-resolve-marketplace.sh` 加 10 條斷言。
+- `cli-deploy` Phase 0 Step 3：讀不到 `Version.swift` 時的 tag 備援只認版號 tag（#45）。原本 `git describe --tags --abbrev=0` 取最近的任何 tag，走 IDD 的 repo 會讀到 `idd-N-baseline`／`idd-N-verified`，後面的 bump 建議與 release tag 都建立在這個值上。現在加 `--match 'v[0-9]*'`，去掉 `v` 之後還要以數字開頭、只含 `0-9 A-Z a-z . + -`；找不到就照原有規則預設 `0.1.0`。備援寫成一個 bash 區塊，`scripts/test-deploy-tag-fences.sh` 以 fixture repo 實跑（加 7 條斷言，三種 shell 時 11 條）。
 
 ## [2.7.0] - 2026-11-22
 

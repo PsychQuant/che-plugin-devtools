@@ -47,7 +47,7 @@ bash    plugins/harness-devtools/scripts/test-resolve-mcp-project.sh     # 31
 bash    plugins/harness-devtools/scripts/test-plugin-binary-meta.sh      # 214
 bash    plugins/harness-devtools/scripts/test-plugin-update-fences.sh    # 431（約 2 分鐘）
 bash    plugins/harness-devtools/scripts/test-release-tag.sh             # 200
-bash    plugins/harness-devtools/scripts/test-deploy-tag-fences.sh       # 133
+bash    plugins/harness-devtools/scripts/test-deploy-tag-fences.sh       # 144
 bash    plugins/doc-guardian/scripts/test-doc-update-config.sh           # 20
 python3 plugins/doc-guardian/scripts/test-validate-changelog.py          # 11
 

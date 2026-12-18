@@ -55,8 +55,18 @@ echo "Binary: $BINARY_NAME"
 搜尋版本號來源（依優先順序）：
 
 1. `Sources/*/Version.swift` — 找 `static let current = "x.x.x"` 或類似
-2. 最新 git tag：`git describe --tags --abbrev=0 2>/dev/null`
-3. 如果都沒有，預設 `0.1.0`
+2. 最近的版號 tag：只認 `v` 加數字開頭的 tag（下面的區塊）。走 IDD 的 repo 最近的 tag 常是 `idd-N-baseline`／`idd-N-verified`，`git describe` 不加 `--match` 會把它當成版本（#45）
+3. 如果都沒有，預設 `0.1.0`，Step 4 詢問時說明這個值不是從 repo 讀到的
+
+```bash
+# Phase 0 Step 3 備援：Version.swift 讀不到版本時才跑（#45）。只認 v 加數字開頭的 tag，idd-* 等其他 tag 不算
+TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null)
+CUR=${TAG#v}
+case "$CUR" in
+  ''|[!0-9]*|*[!0-9A-Za-z.+-]*) echo "→ Phase 0 Step 3: 找不到可用的版號 tag（v 加數字開頭、只含 0-9 A-Z a-z . + -）：目前版本預設 0.1.0" ;;
+  *) echo "→ Phase 0 Step 3: 目前版本 ${CUR}（取自 tag ${TAG}）" ;;
+esac
+```
 
 ### Step 4: 確認新版本號
 
