@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `scripts/plugin-binary-meta.sh`：`plugin_binary_pin` 讀 manifest 前先確認它是一般檔案（#98）。原本 wrapper 從 manifest 讀 pin 時，內嵌的讀取器直接 `open()` manifest；路徑是沒有寫入端的 FIFO 時 `open()` 會卡住，`plugin-update` 跟著停住。現在 FIFO、裝置、目錄都不開，回 rc 4（判不出），只印 wrapper 點名的 key、不印值。`scripts/test-plugin-binary-meta.sh` 加 3 條斷言（含 10 秒看門狗，退化時測試失敗而不是卡住）。
+
 ## [2.8.0] - 2026-12-19
 
 **發版摘要**：`plugin-update` 認得放在搜尋根底下三層深的 marketplace（例如 `che-mcps/mcps/<server>/`），找不到時說明搜尋的範圍與怎麼放寬（#85、#91）。
