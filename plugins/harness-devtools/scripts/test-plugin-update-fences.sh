@@ -79,7 +79,8 @@ run_both "Step 0.1 resolves the fixture plugin" 'plugin_holders "$PLUGIN_NAME" "
 # #91: a plugin no marketplace lists — the abort names where it looked and how to look elsewhere
 run_both "not listed: the abort names the search root" 'plugin_holders "$PLUGIN_NAME" "$WANT_MP"' ghost-plugin "搜尋範圍：$T/dev"
 run_both "not listed: the abort names the depth (three levels, find depth 5)" 'plugin_holders "$PLUGIN_NAME" "$WANT_MP"' ghost-plugin "本身與底下一到三層的 repo"
-run_both "not listed: the abort says to set MARKETPLACE_SEARCH_ROOT" 'plugin_holders "$PLUGIN_NAME" "$WANT_MP"' ghost-plugin "把 MARKETPLACE_SEARCH_ROOT 設成"
+# #95 item 2: the whole instruction — which directory, and that Step 0.1 runs again — not only its first words
+run_both "not listed: the abort says to set MARKETPLACE_SEARCH_ROOT to the checkout itself and rerun Step 0.1" 'plugin_holders "$PLUGIN_NAME" "$WANT_MP"' ghost-plugin "把 MARKETPLACE_SEARCH_ROOT 設成那份 checkout 本身（含 .claude-plugin 的目錄）再跑 Step 0.1"
 # the same run with the streams apart (#91 verify r1/r2): exit 1, the three facts on stderr, none of them on stdout,
 # under bash and under zsh (the Bash tool eval-s fences in zsh)
 GHOST_F=$(prep 'plugin_holders "$PLUGIN_NAME" "$WANT_MP"' ghost-plugin)
@@ -91,8 +92,49 @@ for GHOST_SH in bash zsh; do
   assert_contains "not listed ($GHOST_SH): the search root is on stderr" "搜尋範圍：$T/dev" "$GHOST_ERR"
   assert_contains "not listed ($GHOST_SH): the depth is on stderr" "本身與底下一到三層的 repo" "$GHOST_ERR"
   assert_contains "not listed ($GHOST_SH): the find depth 5 is on stderr" "find 的深度 5" "$GHOST_ERR"
-  assert_contains "not listed ($GHOST_SH): MARKETPLACE_SEARCH_ROOT is on stderr" "把 MARKETPLACE_SEARCH_ROOT 設成" "$GHOST_ERR"
-  if printf '%s' "$GHOST_OUT" | grep -qF -e 'MARKETPLACE_SEARCH_ROOT' -e '搜尋範圍' -e '底下一到三層的 repo' -e 'find 的深度 5' -e "$T/dev"; then FAIL=$((FAIL+1)); echo "  ✗ not listed ($GHOST_SH): the message leaked to stdout"; else PASS=$((PASS+1)); echo "  ✓ not listed ($GHOST_SH): nothing of it on stdout"; fi
+  assert_contains "not listed ($GHOST_SH): MARKETPLACE_SEARCH_ROOT, the directory to set it to and the rerun are on stderr" "把 MARKETPLACE_SEARCH_ROOT 設成那份 checkout 本身（含 .claude-plugin 的目錄）再跑 Step 0.1" "$GHOST_ERR"
+  # #95 items 1, 4, 6, 7: why the search stops there, the skipped directories, a headline that does not claim the
+  # marketplace is unregistered, and the layout stated as a rule (any directory names), not as two exact paths
+  assert_contains "not listed ($GHOST_SH): why the search stops at that depth is on stderr" "不讓 find 對整棵樹多走一層" "$GHOST_ERR"
+  assert_contains "not listed ($GHOST_SH): the skipped directories are on stderr" "名為 .git、node_modules、.build、.venv 的目錄不進去" "$GHOST_ERR"
+  assert_contains "not listed ($GHOST_SH): the headline speaks of the search range, not of registration" "搜尋範圍內找到的 marketplace 都沒有列出 plugin 'ghost-plugin'" "$GHOST_ERR"
+  assert_contains "not listed ($GHOST_SH): the layout is a rule over any directory names" "<repo> 是根目錄本身或它底下一到三層的任何目錄（目錄名不拘（下列四種除外）" "$GHOST_ERR"
+  # review of #95: load_plugin_ctx in every later block re-indexes under MARKETPLACE_SEARCH_ROOT as set at that moment
+  assert_contains "not listed ($GHOST_SH): the same MARKETPLACE_SEARCH_ROOT must stay set for every later block" "同一個值必須在之後每個 block 都設著" "$GHOST_ERR"
+  if printf '%s' "$GHOST_OUT" | grep -qF -e 'MARKETPLACE_SEARCH_ROOT' -e '搜尋範圍' -e '底下一到三層的 repo' -e 'find 的深度 5' -e "$T/dev" -e '多走一層' -e 'node_modules' -e '目錄名不拘'; then FAIL=$((FAIL+1)); echo "  ✗ not listed ($GHOST_SH): the message leaked to stdout"; else PASS=$((PASS+1)); echo "  ✓ not listed ($GHOST_SH): nothing of it on stdout"; fi
+done
+# spec-example: marketplace-discovery / a backslash in the search root
+# #95 item 5: the root is printed with printf '%s\n' and keeps its backslash (it is part of the path); zsh's echo would read
+# `\c` as "stop here" and cut the line. Not run under zsh on a machine without it
+mkdir -p "$T/back\\cslash"
+for BS_SH in bash zsh; do
+  if [ "$BS_SH" = bash ]; then BS_OUT=$(cd "$T" && MARKETPLACE_SEARCH_ROOT="$T/back\\cslash" bash "$GHOST_F" 2>"$T/bs.err"); BS_RC=$?
+  else BS_OUT=$(cd "$T" && MARKETPLACE_SEARCH_ROOT="$T/back\\cslash" zsh -c "$(cat "$GHOST_F")" 2>"$T/bs.err"); BS_RC=$?; fi
+  if [ "$BS_RC" = 1 ]; then PASS=$((PASS+1)); echo "  ✓ backslash root ($BS_SH): the fence exits 1"; else FAIL=$((FAIL+1)); echo "  ✗ backslash root ($BS_SH): the fence exits $BS_RC, not 1"; fi
+  assert_contains "backslash root ($BS_SH): the root is printed as itself and the line goes on after it" "搜尋範圍：$T/back\\cslash 本身與底下一到三層的 repo" "$(cat "$T/bs.err")"
+done
+# spec-example: marketplace-discovery / pointing MARKETPLACE_SEARCH_ROOT at the checkout
+# #95 item 6: a marketplace that exists but lies outside the range (its repo four levels below the root, the manifest at
+# find depth 6) is reported as not found; pointed at the checkout itself, or at a directory three levels above it, it resolves
+mkdir -p "$T/deep/a/b/c/repo/.claude-plugin" "$T/deep/a/b/c/repo/plugins/deepplug/.claude-plugin" "$T/deep/a/b/c/repo/plugins/deepplug/skills/d"
+printf '{ "name": "deep-mp", "plugins": [ { "name": "deepplug", "version": "1.0.0", "source": "./plugins/deepplug" } ] }\n' > "$T/deep/a/b/c/repo/.claude-plugin/marketplace.json"
+printf '{ "name": "deepplug", "version": "1.0.0" }\n' > "$T/deep/a/b/c/repo/plugins/deepplug/.claude-plugin/plugin.json"
+printf '# d\n' > "$T/deep/a/b/c/repo/plugins/deepplug/skills/d/SKILL.md"
+DEEP_F=$(prep 'plugin_holders "$PLUGIN_NAME" "$WANT_MP"' deepplug); cp "$DEEP_F" "$T/deep-fence.sh"; DEEP_F="$T/deep-fence.sh"
+deep_run() {   # shell root → DEEP_OUT (stdout and stderr), DEEP_RC
+  if [ "$1" = bash ]; then DEEP_OUT=$(cd "$T" && MARKETPLACE_SEARCH_ROOT="$2" bash "$DEEP_F" 2>&1); DEEP_RC=$?
+  else DEEP_OUT=$(cd "$T" && MARKETPLACE_SEARCH_ROOT="$2" zsh -c "$(cat "$DEEP_F")" 2>&1); DEEP_RC=$?; fi
+}
+for DEEP_SH in bash zsh; do
+  deep_run "$DEEP_SH" "$T/deep"
+  if [ "$DEEP_RC" = 1 ]; then PASS=$((PASS+1)); echo "  ✓ out of range ($DEEP_SH): the fence exits 1"; else FAIL=$((FAIL+1)); echo "  ✗ out of range ($DEEP_SH): the fence exits $DEEP_RC, not 1"; fi
+  assert_contains "out of range ($DEEP_SH): reported as not found within the search range" "搜尋範圍內找到的 marketplace 都沒有列出 plugin 'deepplug'" "$DEEP_OUT"
+  deep_run "$DEEP_SH" "$T/deep/a/b/c/repo"
+  if [ "$DEEP_RC" = 0 ]; then PASS=$((PASS+1)); echo "  ✓ out of range ($DEEP_SH): pointed at the checkout, the fence exits 0"; else FAIL=$((FAIL+1)); echo "  ✗ out of range ($DEEP_SH): pointed at the checkout, the fence exits $DEEP_RC, not 0"; fi
+  assert_contains "out of range ($DEEP_SH): MARKETPLACE_SEARCH_ROOT set to the checkout itself resolves it" "→ Step 0.1 OK: marketplace=deep-mp" "$DEEP_OUT"
+  deep_run "$DEEP_SH" "$T/deep/a"
+  if [ "$DEEP_RC" = 0 ]; then PASS=$((PASS+1)); echo "  ✓ out of range ($DEEP_SH): pointed three levels above the checkout, the fence exits 0"; else FAIL=$((FAIL+1)); echo "  ✗ out of range ($DEEP_SH): pointed three levels above the checkout, the fence exits $DEEP_RC, not 0"; fi
+  assert_contains "out of range ($DEEP_SH): …and so does a directory the checkout is three levels below" "→ Step 0.1 OK: marketplace=deep-mp" "$DEEP_OUT"
 done
 echo
 echo "Phase 0.3 Step 1 (no bin/ directory — the glob must not abort the fence):"

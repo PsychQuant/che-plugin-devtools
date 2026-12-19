@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `plugin-update` Phase 0.1：找不到 plugin 時的 abort 訊息補齊 #91 留下的七項（#95）。開頭改成「搜尋範圍內找到的 marketplace 都沒有列出 plugin」（marketplace 可能已註冊、只是在範圍外）；範圍寫成規則（`<repo>/.claude-plugin/marketplace.json`，`<repo>` 是根目錄本身或底下一到三層的任何目錄，略過的四種目錄除外），不再像兩條精確路徑；說明 `.git`、`node_modules`、`.build`、`.venv` 不進去，以及只搜到這一層的理由；處方改成「把 `MARKETPLACE_SEARCH_ROOT` 設成那份 checkout 本身（含 `.claude-plugin` 的目錄）再跑 Step 0.1」，設成更上層時 checkout 要在三層以內，並提醒同一個值要在之後每個 block 都設著（每個 block 的 `load_plugin_ctx` 都以當時的 `MARKETPLACE_SEARCH_ROOT` 重建索引再驗）。搜尋根改用 `printf '%s\n'` 印出並保留反斜線（原本經 `clean` 會被拿掉）。`scripts/test-plugin-update-fences.sh` 加 26 條斷言（含反斜線根目錄，以及範圍外的 marketplace 在指過去之後解析得到），`openspec/specs/marketplace-discovery/spec.md` 同步。
+
 ## [2.8.0] - 2026-12-19
 
 **發版摘要**：`plugin-update` 認得放在搜尋根底下三層深的 marketplace（例如 `che-mcps/mcps/<server>/`），找不到時說明搜尋的範圍與怎麼放寬（#85、#91）。
