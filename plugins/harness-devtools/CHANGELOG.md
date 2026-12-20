@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-20
+
+### Added
+
+- 新增 `/harness-devtools:app-update`，涵蓋 macOS App 原位更新、重複執行的下載副本、保留設定、失敗回復及公證發布。依使用者授權區分開發測試、實際安裝與公開發布（#105）。
+- 新增 `verify-app-zip.sh`。在暫存目錄驗證單一 App 或內含 App 的安裝程式，核對 SHA-256、開發團隊、識別碼、版本、簽章、公證票證與 Gatekeeper 結果，全程不啟動下載的程式。
+
 ## [2.8.0] - 2026-12-19
 
 **發版摘要**：`plugin-update` 認得放在搜尋根底下三層深的 marketplace（例如 `che-mcps/mcps/<server>/`），找不到時說明搜尋的範圍與怎麼放寬（#85、#91）。

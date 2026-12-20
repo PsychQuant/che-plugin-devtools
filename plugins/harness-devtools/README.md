@@ -1,16 +1,22 @@
 # harness-devtools
 
-Claude Code 開發工具鏈 — plugin / MCP server / CLI 的完整發布管道。
+harness-devtools 2.9.0 提供 26 個 Claude Code 技能，協助開發者建置、發布與更新工具。
 
-## What is this?
+## 安裝
 
-一個問題的三種形狀：**「我寫了一個工具，怎麼把它發布出去？」**
+在 Claude Code 輸入以下指令。
 
-- 寫的是 **Claude Code plugin** → `plugin-*` skills
-- 寫的是 **MCP server**（Swift / Python / TypeScript）→ `mcp-*` skills
-- 寫的是 **Swift CLI 工具** → `cli-*` skills
+```text
+/plugin install harness-devtools --marketplace PsychQuant/che-plugin-devtools
+```
 
-三者共用同一套發布觀念（版本 bump → build → sign → GitHub Release → marketplace 同步 → 安裝驗證），差別只在產物型態。
+## 選擇技能
+
+- **macOS App** 的安裝、更新與公證使用 [app-update](skills/app-update/SKILL.md)。
+- **Claude Code 外掛**使用 `plugin-*` 系列。
+- **MCP server** 使用 `mcp-*` 系列。
+- **Swift 命令列工具**使用 `cli-*` 系列。
+- **建立技能**使用 `skill-create`。
 
 ## 為什麼是一個 plugin 而不是三個
 
@@ -29,7 +35,7 @@ Claude Code 開發工具鏈 — plugin / MCP server / CLI 的完整發布管道�
 
 ## 先看這個：哪個 skill、什麼順序
 
-下面的表把 25 個 skill 逐條列出，但**逐條列表答不出「現在該跑哪一個」**——
+下面的表把 26 個 skill 逐條列出，但**逐條列表答不出「現在該跑哪一個」**——
 而選錯的代價不對稱：`plugin-update` 對一個還沒上架的 plugin 會走進錯誤的 repo
 （#16）。
 
@@ -66,6 +72,18 @@ binary（che-telegram-mcp 兩支 wrapper），Phase 1.5 與 Phase 5 逐 wrapper 
 `ASSET_NAME=` / `BINARY_NAME=`），release 以 `v<pin>` tag 查。
 
 ## Skills
+
+### macOS App
+
+| Skill | 用途 |
+|---|---|
+| [`/harness-devtools:app-update`](skills/app-update/SKILL.md) | 安裝時取代舊版，保留設定，啟動失敗時回復。可逐層驗證安裝程式和 App 的簽章、公證及下載檔。 |
+
+只要實作與測試時，可輸入 `/harness-devtools:app-update 讓安裝程式自動取代已安裝的舊版，只在暫存目錄驗證。`
+
+要一併發布和更新本機時，可輸入 `/harness-devtools:app-update 將新版送 Apple 公證，用最終 ZIP 更新這台 Mac，驗證成功再發布到 GitHub。`
+
+[發行與下載驗證](skills/app-update/references/distribution.md) 提供單一 App 及內含 App 的安裝程式兩種用法。
 
 ### Plugin 生命週期
 
