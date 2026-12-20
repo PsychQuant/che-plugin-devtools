@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Claude Code 開發工具鏈：plugin / MCP server / Swift CLI 的完整發布管道。三個領域共用同一套發布觀念，差別只在產物型態。
+提供 Claude Code 外掛、MCP server、Swift CLI 與 macOS App 的發布及安裝驗證流程。
 
 ## 這個 plugin 的邊界
 
@@ -178,11 +178,12 @@ bash "$HELPER" --dir <版本根目錄> --commit HEAD --name-style v|plugin [--pl
 | `plugin-*` | Claude Code plugin | create → upgrade → deploy → update → health/debug |
 | `mcp-*` | MCP server | new-app → sign-pipeline → deploy → publish → test/diagnose |
 | `cli-*` | Swift CLI | new-app → deploy → install → upgrade |
+| `app-*` | macOS App | update（原位更新、失敗回復與公證發布） |
 | `skill-*` | 單一 skill | create |
 
-前三列是發布管道的三個領域；`skill-*` 不屬於發布管道，目前只有 `skill-create` 一個。
+前四列是發布管道的四個領域；`skill-*` 不屬於發布管道，目前只有 `skill-create` 一個。
 
-前綴天然不衝突（已驗證 25 個 skill 零重名），合併後可直接並置。
+前綴天然不衝突（已驗證 26 個 skill 零重名），合併後可直接並置。
 
 前綴之後的部分怎麼取，判準寫在 `docs/design-principles.md` 的「命名慣例」：名字要貼近使用者會打的動作加對象。完整準則只在那一處，這裡不複述。新建 plugin 與 skill 時，`/harness-devtools:plugin-create` 與 `/harness-devtools:skill-create` 都會在取名時指向它。
 
