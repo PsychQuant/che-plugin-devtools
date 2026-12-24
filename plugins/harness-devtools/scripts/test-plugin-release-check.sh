@@ -83,6 +83,13 @@ run publish --plugin-dir "$P" --base published;  want "the manifest moved: the p
 
 state; G mv plugins/tool plugins/renamed; sed -i '' 's/"binary_version": "2.0.0"/"binary_version": "2.1.0"/' "$T/mp/plugins/renamed/.claude-plugin/plugin.json"; commit renamed
 run publish --plugin-dir "$T/mp/plugins/renamed" --base published; want "the folder has a new name: the published plugin is still found" 3 "(published 1.4.0"
+state; mkdir "$T/mp/archive"; cp -R "$P" "$T/mp/archive/tool"; commit copy; G branch -f copy
+G mv plugins/tool plugins/renamed; sed -i '' 's/"binary_version": "2.0.0"/"binary_version": "2.1.0"/' "$T/mp/plugins/renamed/.claude-plugin/plugin.json"; commit renamed
+run publish --plugin-dir "$T/mp/plugins/renamed" --base copy; want "…two published folders have that name: unknown, not new" 1 "PUBLISH: unknown"
+mkdir "$T/top"; cp -R "$T/mp/plugins/renamed/." "$T/top/"; N() { git -C "$T/top" -c user.name=t -c user.email=t@example.invalid "$@"; }
+git init -q -b main "$T/top"; N add -A; N commit -qm a; mkdir -p "$T/top/plugins/tool"; N mv .claude-plugin bin plugins/tool/
+sed -i '' 's/2\.1\.0/2.2.0/' "$T/top/plugins/tool/.claude-plugin/plugin.json"; N add -A; N commit -qm b
+run publish --plugin-dir "$T/top/plugins/tool" --base HEAD~1; want "…it moved down from the top of the repository: still found" 3 "(published 1.4.0"
 git init -q -b main "$T/subm"; mkdir "$T/subm/x"; cp "$T/mp/plugins/renamed/bin/tool-wrapper.sh" "$T/subm/"; git -C "$T/subm" add -A; git -C "$T/subm" -c user.name=t -c user.email=t@example.invalid commit -qm a
 state; G rm -rq plugins/tool/bin; rm -rf "$P/bin"; G -c protocol.file.allow=always submodule --quiet add "$T/subm" plugins/tool/bin
 printf '{ "name": "tool", "version": "1.4.0" }\n' > "$P/.claude-plugin/plugin.json"; commit sub; G branch -f sub
@@ -152,6 +159,8 @@ run ships --repo o/other;  if [ "$RC" = 0 ] && [ -z "$OUT" ]; then ok "no plugin
 sed -i '' 's/^case "\$3"/[ "$1 $2" != "repo view" ] || { case "$3" in o\/tool|old\/tool) echo o\/tool; exit 0 ;; *) exit 1 ;; esac; }\n&/' "$T/gh"
 run ships --repo old/tool; want "the repository moved to another owner: listed" 0 "$(printf 'tool\tfx-mp\t')"
 run ships --repo x/tool;   want "another owner that GitHub does not know: named, not left out" 3 "tool (fx-mp)"
+sed -i '' 's/o\\\/tool|old\\\/tool/o\/tool|old\/tool|old\/former/; s/o\/tool|old\/tool)/o\/tool|old\/tool|old\/former)/' "$T/gh"
+run ships --repo old/former; want "the repository has another name now: listed" 0 "$(printf 'tool\tfx-mp\t')"
 git clone -q "$T/mp" "$T/mp2"
 for old in mp mp2; do   # whichever of the two is found first
   mv "$T/$old/plugins/tool/bin/tool-wrapper.sh" "$T/aside"
@@ -169,6 +178,18 @@ printf '%s\n' "$OUT" | grep -q "$(printf '^tool\t')" && bad "listed for another 
 mkdir "$P/lib"; mv "$P/bin/tool-wrapper.sh" "$P/lib/ensure.sh"
 run ships --repo o/tool;   want "the download stands in lib/: listed" 0 "$(printf 'tool\tfx-mp\t')"
 # spec-example: plugin-version-with-binary-pin / a plugin that is not in the marketplace's folder
+# spec-example: plugin-version-with-binary-pin / the plugin stands in a repository of its own
+cp -R "$P" "$T/kit"; sed -i '' 's/"name": "tool"/"name": "kit"/' "$T/kit/.claude-plugin/plugin.json"; sed -i '' 's#o/tool#o/kitrepo#' "$T/kit/lib/ensure.sh"
+git init -q -b main "$T/kit"; git -C "$T/kit" add -A; git -C "$T/kit" -c user.name=t -c user.email=t@example.invalid commit -qm a
+mkdir -p "$T/ext/.claude-plugin" "$T/ext/plugins"; printf '{"name":"ext-mp","plugins":[{"name":"kit","source":"./plugins/kit"}]}\n' > "$T/ext/.claude-plugin/marketplace.json"; git init -q "$T/ext"
+git -C "$T/ext" -c protocol.file.allow=always submodule --quiet add "$T/kit" plugins/kit; rm -rf "$T/hold"; mv "$T/kit" "$T/hold.git-src"
+run ships --repo o/kitrepo; want "the plugin is a submodule: listed" 0 "$(printf 'kit\text-mp\t')"
+rm -rf "$T/ext"; mkdir -p "$T/ext/.claude-plugin" "$T/ext/plugins"; printf '{"name":"ext-mp","plugins":[{"name":"kit","source":"./plugins/kit"}]}\n' > "$T/ext/.claude-plugin/marketplace.json"
+git init -q "$T/ext"; echo plugins/kit > "$T/ext/.gitignore"; cp -R "$T/hold.git-src" "$T/ext/plugins/kit"
+run ships --repo o/kitrepo; want "the plugin is a clone that git ignores: listed" 0 "$(printf 'kit\text-mp\t')"
+rm -rf "$T/ext/plugins/kit/.git"
+run ships --repo o/kitrepo; want "the plugin is a plain folder that git ignores: listed" 0 "$(printf 'kit\text-mp\t')"
+rm -rf "$T/ext"
 mkdir -p "$T/ext/.claude-plugin"; printf '{"name":"ext-mp","plugins":[{"name":"far","source":{"source":"github","repo":"o/far-tool"}},{"name":"gone","source":"./plugins/gone"}]}\n' > "$T/ext/.claude-plugin/marketplace.json"
 run ships --repo o/far-tool; want "a plugin whose source is the repository itself: listed" 0 "$(printf 'far\text-mp\t')"
 run ships --repo o/gone;   want "a plugin of that name whose folder is missing: named" 3 "gone (ext-mp)"

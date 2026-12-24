@@ -108,8 +108,12 @@ publish() {
   if [ "$base" != none ] && ! git -C "$root" cat-file -e "$base:$rel" 2>/dev/null; then
     from=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$MANIFEST_NOW" 2>/dev/null)
     case "$from" in ''|*[!A-Za-z0-9._-]*) ;; *)
-      from=$(git -C "$root" grep -lE "\"name\"[[:space:]]*:[[:space:]]*\"$(printf '%s' "$from" | sed 's/\./\\./g')\"" "$base" -- ':(glob)**/plugin.json' 2>/dev/null | sed "s/^$base://; s#/*plugin\.json\$##; s#/*\.claude-plugin\$##" | sort -u)
-      if [ "$(printf '%s\n' "$from" | grep -c .)" = 1 ]; then rel=$from; fi ;;
+      from=$(git -C "$root" grep -lE "\"name\"[[:space:]]*:[[:space:]]*\"$(printf '%s' "$from" | sed 's/\./\\./g')\"" "$base" -- ':(glob)**/plugin.json' 2>/dev/null | sed "s/^$base://; s#/*plugin\.json\$##; s#/*\.claude-plugin\$##; s#^\$#.#" | sort -u)
+      case "$(printf '%s\n' "$from" | grep -c .)" in
+        0) ;;
+        1) rel=$from; [ "$rel" != . ] || rel="" ;;
+        *) unknown "the published state has no folder ${rel:-.}, and several others with a plugin of that name ($(printf '%s' "$from" | tr '\n' ' ')): keep the old folder name for this push, or, when the plugin is new, use --base none" ;;
+      esac ;;
     esac
   fi
   if [ "$base" != none ] && tree=$(git -C "$root" rev-parse -q --verify "$base:$rel" 2>/dev/null); then
@@ -179,11 +183,11 @@ EOF
 
 # names <pattern> <dir>: a file of the plugin, other than its texts and tests, has the pattern. git leaves build output out.
 names() {
-  if git -C "$2" rev-parse --git-dir >/dev/null 2>&1; then git -C "$2" grep --untracked -qIiE "$1" -- . ':(exclude)*.md' ':(exclude,glob)**/tests/**' ':(exclude,glob)**/test-*' 2>/dev/null
+  if git -C "$2" rev-parse --git-dir >/dev/null 2>&1 && ! git -C "$2" check-ignore -q . 2>/dev/null; then git -C "$2" grep --untracked -qIiE "$1" -- . ':(exclude)*.md' ':(exclude,glob)**/tests/**' ':(exclude,glob)**/test-*' 2>/dev/null
   else grep -rIiqE --exclude='*.md' --exclude='test-*' --exclude-dir=tests "$1" "$2" 2>/dev/null; fi
 }
 # present <owner/repo>: the name GitHub has for it now, in small letters; nothing when GitHub does not answer
-present() { local g; g=$(_pbm_gh) || return 0; "$g" repo view "$1" --json nameWithOwner --jq .nameWithOwner 2>/dev/null | tr '[:upper:]' '[:lower:]'; }
+present() { local g; g=$(_pbm_gh) || return 0; "$g" repo view "$1" --json nameWithOwner --jq .nameWithOwner 2>/dev/null | tr '[:upper:]' '[:lower:]' | grep -xE '[a-z0-9_.-]+/[a-z0-9_.-]+' | head -1; }
 # away_in <marketplace> <root>: its plugins whose files are not in this checkout, for a note
 away_in() {
   python3 -I - "$2/.claude-plugin/marketplace.json" "$2" "$1" 2>/dev/null <<'PY'
@@ -211,11 +215,12 @@ ships_in() {
     fi
     names "(^|[^A-Za-z0-9._-])$NAME_RE(\.git)?([^A-Za-z0-9._-]|\$)" "$d" || continue
     r=$(plugin_binary_repo "$d"); rc=$?
-    if [ "$(printf '%s' "$r" | tr '[:upper:]' '[:lower:]')" = "$WANT" ]; then printf 'ships\t%s\t%s\t%s\n' "$p" "$1" "$d"; continue; fi
+    r=$(printf '%s' "$r" | tr '[:upper:]' '[:lower:]')
+    if [ "$r" = "$WANT" ] || { [ -n "$r" ] && [ "$r" = "$NOW" ]; }; then printf 'ships\t%s\t%s\t%s\n' "$p" "$1" "$d"; continue; fi
     if [ "$rc" = 0 ]; then
       # The same name under another owner: a repository that moved keeps its old address, and GitHub knows the present one.
-      [ "$(printf '%s' "${r#*/}" | tr '[:upper:]' '[:lower:]')" = "${WANT#*/}" ] || continue
-      r=$(present "$r"); [ -n "$r" ] && [ "$r" = "$(present "$REPO")" ] && rc=ships || rc=open
+      case "${r#*/}" in "${WANT#*/}"|"${NOW#*/}") ;; *) continue ;; esac
+      r=$(present "$r"); [ -n "$r" ] && [ "$r" = "${NOW:-$WANT}" ] && rc=ships || rc=open
       printf '%s\t%s\t%s\t%s\n' "$rc" "$p" "$1" "$d"; continue
     fi
     # the download site cannot be read, or stands outside bin/ and hooks/
@@ -225,6 +230,28 @@ ships_in() {
   done
 }
 
+# mentions <pattern> <root>: a file of the checkout has the pattern. git grep does not enter a submodule, a nested clone or an
+# ignored folder, so a plugin that stands in one is asked by itself.
+mentions() {
+  local d
+  names "$1" "$2" && return 0
+  python3 -I - "$2" <<'PY' 2>/dev/null | while IFS= read -r d; do ! names "$1" "$d" || { echo yes; break; }; done | grep -q yes
+import json, os, subprocess, sys
+root = os.path.realpath(sys.argv[1])
+own, same = [], []
+for p in json.load(open(os.path.join(root, ".claude-plugin/marketplace.json"))).get("plugins", []):
+    s = p.get("source")
+    d = os.path.realpath(os.path.join(root, s)) if isinstance(s, str) else ""
+    if not d.startswith(root + os.sep) or not os.path.isdir(d): continue
+    a = d
+    while a != root and not os.path.exists(os.path.join(a, ".git")): a = os.path.dirname(a)
+    (same if a == root else own).append(d)
+if same:
+    r = subprocess.run(["git", "-C", root, "check-ignore", "--stdin"], input="\n".join(same) + "\n", capture_output=True, text=True)
+    own += r.stdout.splitlines()
+print("\n".join(own))
+PY
+}
 # scan: the rows of every marketplace, from lines `name <TAB> root` that are sorted by name. A function, because bash 3.2
 # cannot read a `case` inside $( ).
 scan() {
@@ -234,7 +261,7 @@ scan() {
     [ "$mp" = "$LAST" ] || { DONE=""; SEEN=""; LAST=$mp; }
     SUM=$(cksum < "$root/.claude-plugin/marketplace.json" 2>/dev/null | tr ' ' '-')
     case "$SEEN" in *"|$SUM|"*) continue ;; esac
-    if ! names "(^|[^A-Za-z0-9._-])$NAME_RE(\.git)?([^A-Za-z0-9._-]|\$)" "$root"; then
+    if ! mentions "(^|[^A-Za-z0-9._-])$NAME_RE(\.git)?([^A-Za-z0-9._-]|\$)" "$root"; then
       case "$SEEN" in *"|away-$SUM|"*) ;; *) SEEN="$SEEN|away-$SUM|"; away_in "$mp" "$root" ;; esac
       continue
     fi
@@ -253,7 +280,10 @@ next)
 ships)
   case "$REPO" in */*/*|/*|*/|-*|*[!A-Za-z0-9._/-]*) usage "--repo must be owner/repo" ;; */*) ;; *) usage "ships needs --repo owner/repo" ;; esac
   WANT=$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')
+  # A repository that was renamed or moved: its present name counts as well as the one given.
+  NOW=$(present "$REPO"); [ "$NOW" != "$WANT" ] || NOW=""
   WANT_RE=$(printf '%s' "$WANT" | sed 's/\./\\./g'); NAME_RE=${WANT_RE#*/}
+  if [ -n "$NOW" ]; then N=$(printf '%s' "$NOW" | sed 's/\./\\./g'); NAME_RE="($NAME_RE|${N#*/})"; WANT_RE="($WANT_RE|$N)"; fi
   # The source checkouts first, then the installed copies: those count for a marketplace whose source is not on this computer.
   COPIES="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/marketplaces"
   INDEX=$(marketplace_index)

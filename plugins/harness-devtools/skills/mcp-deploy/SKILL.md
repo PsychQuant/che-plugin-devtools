@@ -741,7 +741,7 @@ lipo -info ~/bin/$BINARY_NAME
 
 ### Step A: 已經有 plugin 帶這個 binary（固定步驟，#108）
 
-這一步不問要不要做。先找這台電腦上有沒有 plugin 從這個 repo 下載 binary（要讀每一個 marketplace，可能超過一分鐘：Bash 的 timeout 設 600000）：
+這一步不問要不要做。先找這台電腦上有沒有 plugin 從這個 repo 下載 binary（要讀每一個 marketplace，可能要幾分鐘：Bash 的 timeout 設 600000）：
 
 ```bash
 # 與建 release 同一個 repo：從推送的 remote 推導，不讓 gh 自己選（fork 工作流兩者可能不同）

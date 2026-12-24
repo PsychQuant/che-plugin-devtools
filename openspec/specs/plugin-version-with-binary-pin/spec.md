@@ -46,7 +46,7 @@ When the binary pin of a plugin changes, the plugin's own version SHALL rise in 
 ---
 ### Requirement: Deploying a binary updates the plugins that ship it
 
-After the release, `mcp-deploy` and `cli-deploy` SHALL list the plugins on the computer that download from the repository, each once for its marketplace, and SHALL run `plugin-update` for each, without asking whether to. A plugin whose download site cannot be read SHALL be listed when its files name the repository, and SHALL be named with exit 3 when they have only the name without the owner. A repository that moved to another owner SHALL be recognized through GitHub. Plugins whose files are not on the computer SHALL be judged by their source and name, and those that point elsewhere SHALL be mentioned. A marketplace of which only the installed copy is on the computer SHALL be read there, and that SHALL be said. "No plugin" SHALL be concluded only from exit 0.
+After the release, `mcp-deploy` and `cli-deploy` SHALL list the plugins on the computer that download from the repository, each once for its marketplace, and SHALL run `plugin-update` for each, without asking whether to. A plugin whose download site cannot be read SHALL be listed when its files name the repository, and SHALL be named with exit 3 when they have only the name without the owner. A repository that moved to another owner or got another name SHALL be recognized through GitHub. Plugins whose files are not on the computer SHALL be judged by their source and name, and those that point elsewhere SHALL be mentioned. A marketplace of which only the installed copy is on the computer SHALL be read there, and that SHALL be said. "No plugin" SHALL be concluded only from exit 0.
 
 #### Scenario: A release has been published
 
@@ -82,3 +82,9 @@ After the release, `mcp-deploy` and `cli-deploy` SHALL list the plugins on the c
 - **GIVEN** a marketplace entry whose source is the GitHub repository `o/far-tool`
 - **WHEN** the plugins that ship `o/far-tool` are listed
 - **THEN** the entry is listed
+
+##### Example: the plugin stands in a repository of its own
+
+- **GIVEN** a marketplace whose plugin folder is a submodule, and a wrapper there that downloads from `o/kitrepo`
+- **WHEN** the plugins that ship `o/kitrepo` are listed
+- **THEN** the plugin is listed
