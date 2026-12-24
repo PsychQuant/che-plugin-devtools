@@ -233,7 +233,10 @@ lipo -info .release/$BINARY_NAME
 macOS 把權限（完全取用磁碟、行事曆等）連同**簽章身分**一起記住：識別碼加憑證。新版的身分變了，使用者原本給的權限就全部失效，而系統設定裡的開關仍然顯示開啟。這裡用 macOS 自己的比較方式，問新的 binary 符不符合上一個發布版的要求：
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" released --repo "$(gh repo view --json nameWithOwner -q .nameWithOwner)" --asset "$BINARY_NAME" --new .release/$BINARY_NAME
+# 與建 release 同一個 repo：從推送的 remote 推導，不讓 gh 自己選（fork 工作流兩者可能不同）
+OWNER_REPO=$(git config --get "remote.$(git config "branch.$(git branch --show-current).remote").url" | sed -E 's#\.git$##; s#^(https?://([^/@]*@)?|ssh://([^/@]*@)?|[^/@:]+@)github\.com[:/]+##')
+[ -n "$BINARY_NAME" ] && [ -n "$OWNER_REPO" ] || { echo "✗ BINARY_NAME 或 owner/repo 是空的（shell 變數不跨 Bash 呼叫：在同一個區塊裡先重新取得 BINARY_NAME）" >&2; exit 1; }
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" released --repo "$OWNER_REPO" --asset "$BINARY_NAME" --new .release/$BINARY_NAME
 echo "exit: $?"
 ```
 
@@ -241,8 +244,9 @@ echo "exit: $?"
 |---|---|---|
 | 0 | `same` | 繼續 |
 | 4 | `no-earlier` | 第一次發布，或上一版沒有固定的身分（ad-hoc）：照實回報那一行，繼續 |
-| 3 | `changed` | **停下**。告訴使用者：發布之後，每個給過權限的人都要移除舊項目、重新加入（script 已印出步驟）。常見原因是這次沒有用原本的憑證簽，或識別碼變了。用 AskUserQuestion 問「中止並修好簽章（預設）」或「照樣發布」；選照樣發布時，把印出的步驟寫進這一版的 CHANGELOG 與 release notes |
-| 1 | `unknown` | **停下**，把原因告訴使用者。沒比到不等於沒變 |
+| 3 | `changed` | **停下**。告訴使用者：發布之後，每個給過權限的人都要移除舊項目、重新加入（script 已印出步驟）。印的是 `lacks entitlements` 時，身分沒變，是簽章時漏了 `--entitlements`：修好重簽，不要照樣發布。其他常見原因是這次沒有用原本的憑證簽，或識別碼變了。用 AskUserQuestion 問「中止並修好簽章（預設）」或「照樣發布」；選照樣發布時，把印出的步驟寫進這一版的 CHANGELOG 與 release notes |
+| 1 | `unknown`，或上面那一行 `✗` | **停下**，把原因告訴使用者。沒比到不等於沒變。唯一的例外：這個專案還沒有任何 GitHub remote（`git remote` 沒有輸出），那就沒有上一版可比，照實回報後繼續 |
+| 2 | 用法說明 | 指令寫錯了：**停下**，改正後重跑 |
 
 ---
 
@@ -386,9 +390,11 @@ curl -fsSL https://github.com/{owner}/{repo}/releases/latest/download/{binary} -
 ### Step 3: 安裝到本地
 
 ```bash
-cp .release/$BINARY_NAME ~/bin/$BINARY_NAME
-chmod +x ~/bin/$BINARY_NAME
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" install --from .release/$BINARY_NAME --to ~/bin/$BINARY_NAME
+echo "exit: $?"
 ```
+
+它換上新檔、保留原本的簽章，再與**先前安裝的那一份**比較（#107）。印出 `IDENTITY: changed`（exit 3）時，檔案已經裝好，但先前給它的權限都失效了：把印出的步驟原樣告訴使用者。exit 1 是沒有裝成功，或沒有比成功，原因在那一行。exit 0 與 4 繼續。
 
 驗證：
 
@@ -406,16 +412,21 @@ rm -rf .release
 
 ## Phase 3.5: 更新帶這個 binary 的 plugin（固定步驟，#108）
 
-這一步不問要不要做。先找這台電腦上有沒有 plugin 從這個 repo 下載 binary：
+這一步不問要不要做。先找這台電腦上有沒有 plugin 從這個 repo 下載 binary（要讀每一個 marketplace，可能超過一分鐘：Bash 的 timeout 設 600000）：
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" ships --repo "$(gh repo view --json nameWithOwner -q .nameWithOwner)"
+# 與建 release 同一個 repo：從推送的 remote 推導，不讓 gh 自己選（fork 工作流兩者可能不同）
+OWNER_REPO=$(git config --get "remote.$(git config "branch.$(git branch --show-current).remote").url" | sed -E 's#\.git$##; s#^(https?://([^/@]*@)?|ssh://([^/@]*@)?|[^/@:]+@)github\.com[:/]+##')
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" ships --repo "$OWNER_REPO"
 echo "exit: $?"
 ```
 
-- **印出一行以上**（`plugin<TAB>marketplace<TAB>目錄`）：每一個都用 Skill tool 呼叫 `/harness-devtools:plugin-update <plugin>`。它的 Case E 會把 pin 升到剛發布的版本，**plugin 自己的 version 一起升**：version 沒變時 Claude Code 不會換掉已安裝的 plugin，新的 binary 到不了使用者。推送之前照它自己的步驟確認。順序固定是 release 先、plugin 後。
-- **沒有印出任何一行**：這個 CLI 沒有對應的 plugin，直接到 Phase 4。
-- stderr 有 `the repository of plugin … cannot be read` 時，把那幾個 plugin 的名字告訴使用者：它們有沒有用到這個 binary，script 讀不出來。
+- **印出一行以上**（`plugin<TAB>marketplace<TAB>目錄`；目錄是讀到它的那份 checkout，不必用）：每一個不同的 plugin 用 Skill tool 呼叫**一次** `/harness-devtools:plugin-update <plugin>`。它的 Case E 會把 pin 升到剛發布的版本，**plugin 自己的 version 一起升**：version 沒變時 Claude Code 不會換掉已安裝的 plugin，新的 binary 到不了使用者。推送之前照它自己的步驟確認。順序固定是 release 先、plugin 後。
+- 每次 `plugin-update` 結束後**核對**：plugin 的 pin 是不是剛發布的版本、version 有沒有升。它印了 `pin-unreadable`、`no-pin` 或 `release_ahead=unknown` 時 Case E 不會出現，pin 仍是舊的：告訴使用者，跟他一起手動改 pin 與 version；不改就在完成報告寫明「這個 plugin 仍指向舊版」。
+- **沒有印出任何一行，而且結束碼是 0**：這個 CLI 沒有對應的 plugin，直接到 Phase 4。
+- **結束碼 3**：stderr 點名的 plugin 判定不出來，它們可能也帶這個 binary。告訴使用者名字並問他。名字與這個專案相同或相近的，當成**已經有 plugin**，照上面更新它。
+- stderr 寫 `only the installed copy` 的 plugin：它存在，但這台電腦沒有它的原始碼 checkout，`plugin-update` 改不到它。告訴使用者，請他說明原始碼在哪裡；不要當成沒有 plugin。
+- **結束碼 1，或指令逾時**：不知道有沒有 plugin，不等於沒有。停下來告訴使用者原因。
 - 使用者明說這次不要動 plugin 時照他的意思，並在完成報告寫明 plugin 仍指向舊版。
 
 ---

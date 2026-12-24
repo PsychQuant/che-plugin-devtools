@@ -997,7 +997,7 @@ source "${CLAUDE_PLUGIN_ROOT:?}/scripts/resolve-marketplace.sh"
 load_plugin_ctx "$(plugin_ctx_path "$PLUGIN_NAME")" "$PLUGIN_NAME" || exit 1
 cd "$MP_ROOT" || exit 1
 # #108: a changed pin goes out only with a raised plugin version, and only to a release that exists
-bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" publish --plugin-dir "$PLUGIN_DIR" || { echo "✗ Phase 0.5: 沒有 push（原因在上一行 PUBLISH:）— 修好後重跑本 fence" >&2; exit 1; }
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" publish --plugin-dir "$PLUGIN_DIR" || { echo "✗ Phase 0.5: 沒有 push（原因在上一行 PUBLISH:）— 修好並 commit 後重跑本 fence（檢查看的是要推出去的 commit）；說讀不出 repository 時，確認 wrapper 從哪個 repo 下載，在上面那個指令加 --repo owner/repo" >&2; exit 1; }
 git push && echo "→ Phase 0.5: pushed $(git rev-parse --abbrev-ref HEAD) in $MP_ROOT"
 ```
 
@@ -1689,7 +1689,7 @@ else
     # push 之後再驗 @{u} == HEAD 才印成功——成功訊息必須是量出來的，不是宣告的。
     REMOTE=${UPSTREAM%%/*}; RBRANCH=${UPSTREAM#*/}
     # #108: a changed pin goes out only with a raised plugin version, and only to a release that exists
-    bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" publish --plugin-dir "$PLUGIN_DIR" --base "$UPSTREAM" || { echo "✗ Phase 2: 沒有 push（原因在上一行 PUBLISH:）— 修好後重跑本 fence" >&2; exit 1; }
+    bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" publish --plugin-dir "$PLUGIN_DIR" --base "$UPSTREAM" || { echo "✗ Phase 2: 沒有 push（原因在上一行 PUBLISH:）— 修好並 commit 後重跑本 fence（檢查看的是要推出去的 commit）；說讀不出 repository 時，確認 wrapper 從哪個 repo 下載，在上面那個指令加 --repo owner/repo" >&2; exit 1; }
     git push "$REMOTE" "HEAD:refs/heads/$RBRANCH" || { echo "✗ Phase 2: push to $UPSTREAM failed（鏡像 commit 仍在本地 HEAD，重跑本 fence 會再推）" >&2; exit 1; }
     if [ "$(git rev-parse '@{u}' 2>/dev/null)" = "$(git rev-parse HEAD)" ]; then
         echo "→ Phase 2: marketplace.json mirrored to v${NEW_VERSION}, pushed — $UPSTREAM == HEAD (verified)"

@@ -122,7 +122,7 @@ chmod +x "$TARGET/scripts/sign-and-notarize.sh"
 
 ```bash
 SIGNING_IDENTIFIER='<identifier>'   # codesign -dv <released binary> 2>&1 | sed -n 's/^Identifier=//p' — or the target name
-case "$SIGNING_IDENTIFIER" in ''|*[!A-Za-z0-9.-]*) echo "✗ not an identifier: '$SIGNING_IDENTIFIER'" >&2; exit 1 ;; esac
+case "$SIGNING_IDENTIFIER" in ''|*[!A-Za-z0-9._-]*) echo "✗ not an identifier: '$SIGNING_IDENTIFIER'" >&2; exit 1 ;; esac
 sed -i '' "s/{{SIGNING_IDENTIFIER}}/$SIGNING_IDENTIFIER/" "$TARGET/scripts/sign-and-notarize.sh"
 grep -n '^DEFAULT_IDENTIFIER=' "$TARGET/scripts/sign-and-notarize.sh"
 ```
@@ -166,7 +166,7 @@ install: release
 	cp .build/release/$(BINARY_NAME) ~/bin/$(BINARY_NAME)
 	chmod +x ~/bin/$(BINARY_NAME)
 	@if [ -n "$$DEVELOPER_ID" ]; then \
-		codesign --force --options runtime --identifier "$(SIGNING_IDENTIFIER)" --sign "$$DEVELOPER_ID" ~/bin/$(BINARY_NAME) \
+		codesign --force --options runtime --entitlements "Sources/{{TARGET_NAME}}/Entitlements.plist" --identifier "$(SIGNING_IDENTIFIER)" --sign "$$DEVELOPER_ID" ~/bin/$(BINARY_NAME) \
 		&& echo "Installed: ~/bin/$(BINARY_NAME) (same identity as the release: permissions stay)"; \
 	else \
 		codesign --force --identifier "$(SIGNING_IDENTIFIER)" --sign - ~/bin/$(BINARY_NAME) \
@@ -177,7 +177,7 @@ install: release
 
 Define `SIGNING_IDENTIFIER := {{SIGNING_IDENTIFIER}}` next to `BINARY_NAME`, with the same value as in `sign-and-notarize.sh` (#107).
 
-If `install:` target doesn't exist, create it. If exists, only add `rm -f` line at the start of recipe.
+If `install:` target doesn't exist, create it. If it exists, add the `rm -f` line at the start of the recipe **and replace whatever signs or copies without signing by the `if … fi` part above**: a recipe that keeps its plain `cp` installs a file with another identity, and the permissions of the earlier one stop working (#107). The `--entitlements` file is the same one the release uses; without it macOS refuses the permissions it stands for.
 
 #### Step 3.5: README "Signing & Notarization" subsection
 

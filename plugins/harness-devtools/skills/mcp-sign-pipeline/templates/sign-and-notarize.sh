@@ -34,7 +34,7 @@ ENTITLEMENTS="${ENTITLEMENTS:-$PROJECT_DIR/Sources/CheICalMCP/Entitlements.plist
 DEFAULT_IDENTIFIER="{{SIGNING_IDENTIFIER}}"
 IDENTIFIER="${SIGNING_IDENTIFIER:-$DEFAULT_IDENTIFIER}"
 case "$IDENTIFIER" in
-    ''|*[!A-Za-z0-9.-]*)
+    ''|*[!A-Za-z0-9._-]*)
         echo "Error: the signing identifier is not set: replace the placeholder in DEFAULT_IDENTIFIER (got '$IDENTIFIER')." >&2
         echo "       Use the one of the last release: codesign -dv <released binary> 2>&1 | grep ^Identifier=" >&2
         exit 1 ;;

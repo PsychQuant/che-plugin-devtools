@@ -27,6 +27,23 @@ lipo "$T/v2" -thin arm64 -output "$T/a"; lipo "$T/other" -thin x86_64 -output "$
 run check --old "$T/v1" --new "$T/mixed";  want "one slice of a universal file has another identity: changed" 3 "IDENTITY: changed"
 run check --old "$T/v1";                   want "a missing option" 2 "usage:"
 SI_CODESIGN="$T/none" run check --old "$T/v1" --new "$T/v2"; want "no codesign on this computer: unknown" 1 "codesign was not found"
+run check --old "$T/plain" --new "$T/v1";  want "the earlier file was a whole program without a signature: nothing to lose" 4 "IDENTITY: no-earlier"
+printf '#!/bin/sh\nexit 0\n' > "$T/script"
+run check --old "$T/script" --new "$T/v1"; want "the earlier file was a script without a signature: nothing to lose" 4 "IDENTITY: no-earlier"
+# spec-example: release-signing-identity / the earlier file cannot be read
+: > "$T/empty"; echo '<html>not found</html>' > "$T/html"; head -c 20000 "$T/v1" > "$T/cut"
+cp "$T/v1" "$T/closed"; chmod 000 "$T/closed"
+cat > "$T/cs-broken" <<'C'
+#!/bin/sh
+case "$1" in -d) echo "internal error in Code Signing subsystem" >&2; exit 1 ;; esac
+exec /usr/bin/codesign "$@"
+C
+chmod 755 "$T/cs-broken"
+for f in empty html cut closed; do
+  run check --old "$T/$f" --new "$T/v1";   want "the earlier file is damaged or not a program ($f): unknown, not no-earlier" 1 "IDENTITY: unknown"
+  run check --old "$T/v1" --new "$T/$f";   want "the new file is damaged or not a program ($f): unknown, not changed" 1 "IDENTITY: unknown"
+done
+SI_CODESIGN="$T/cs-broken" run check --old "$T/v1" --new "$T/v2"; want "codesign fails while it reads: unknown" 1 "IDENTITY: unknown"
 
 echo "== released"
 cat > "$T/gh" <<'G'
@@ -64,6 +81,38 @@ want "a certificate that cannot sign: nothing is installed" 1 "nothing was insta
 if cmp -s "$T/v1" "$D" && [ "$(ls -A "$T/bin")" = tool ]; then ok "…the earlier file is still there and nothing is left over"; else bad "the target was touched" "$(ls -A "$T/bin")"; fi
 run install --from "$T/none" --to "$D";   want "no such build" 1 "nothing was installed"
 run install --from "$T/v1" --to "$T/bin"; want "a folder as the target is refused" 2 "not a folder"
+cp "$T/v1" "$T/dev-build"; ln -s "$T/dev-build" "$T/bin/linked"
+run install --from "$T/v2" --to "$T/bin/linked"; want "the target is a link: nothing is installed, and the file behind it is named" 1 "$T/dev-build"
+if [ -L "$T/bin/linked" ] && cmp -s "$T/v1" "$T/dev-build"; then ok "…the link and its file are as before"; else bad "the link was touched"; fi
+rm "$T/bin/linked"; cp "$T/v1" "$D"
+run install --from "$T/html" --to "$D";   want "not a program: nothing is installed" 1 "nothing was installed"
+if cmp -s "$T/v1" "$D"; then ok "…the earlier file is still there"; else bad "the target was touched"; fi
+
+# spec-example: release-signing-identity / the entitlements of the earlier file
+echo "== entitlements"
+ent() { printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>%s</dict></plist>\n' "$1" > "$T/$2.plist"; }
+ent '<key>com.apple.security.automation.apple-events</key><true/>' events
+ent '<key>com.apple.security.get-task-allow</key><true/>' debug
+signed() { codesign -f -s - -i com.example.tool --entitlements "$T/$2.plist" -r='designated => identifier "com.example.tool"' "$T/$1" 2>/dev/null; }
+cp "$T/v1" "$T/e1"; signed e1 events; cp "$T/v2" "$T/e2"; signed e2 events; cp "$T/v1" "$T/dbg"; signed dbg debug
+run check --old "$T/e1" --new "$T/e2";     want "the same entitlements: same" 0 "IDENTITY: same"
+run check --old "$T/e1" --new "$T/v2";     want "one is missing in the new file: not same, and it is named" 3 "com.apple.security.automation.apple-events"
+run check --old "$T/v1" --new "$T/e2";     want "one more than before: same" 0 "IDENTITY: same"
+run check --old "$T/dbg" --new "$T/v2";    want "the entitlement of a debug build is not missed" 0 "IDENTITY: same"
+# a stand-in that signs like a certificate would: any --sign becomes an ad-hoc one with a requirement that lasts
+cat > "$T/cs-cert" <<'C'
+#!/bin/bash
+args=(); id=""; sign=no
+while [ $# -gt 0 ]; do
+  case "$1" in --sign) sign=yes; shift ;; --identifier) id=$2; args+=("$1" "$2"); shift ;; *) args+=("$1") ;; esac; shift
+done
+[ "$sign" = yes ] || exec /usr/bin/codesign "${args[@]}"
+exec /usr/bin/codesign --sign - -r="designated => identifier \"$id\"" "${args[@]}"
+C
+chmod 755 "$T/cs-cert"; cp "$T/e1" "$D"
+SI_CODESIGN="$T/cs-cert" DEVELOPER_ID=stand-in run install --from "$T/adhoc" --to "$D"
+want "signed again over a file with entitlements: they are kept" 0 "IDENTITY: same"
+if codesign -d --entitlements - --xml "$D" 2>/dev/null | grep -q automation.apple-events; then ok "…in the installed file"; else bad "the entitlements are gone"; fi
 
 echo "== the skills and the template use it"
 SK="$HERE/../skills"; TPL="$SK/mcp-sign-pipeline/templates/sign-and-notarize.sh"

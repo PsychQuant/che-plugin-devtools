@@ -368,11 +368,18 @@ binary 對應的獨立 repo（如 `PsychQuant/che-word-mcp`）才是使用者主
 cd "$MARKETPLACE_ROOT"
 git add "plugins/{plugin-name}" ".claude-plugin/marketplace.json"
 git commit -m "release: {plugin-name} v{new_version} — {簡述變更}"
-# #108: a changed binary pin goes out only with a raised plugin version, and only to a release that exists
-git fetch -q origin main && bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" publish --plugin-dir "plugins/{plugin-name}" --base origin/main && git push origin main
+# #108: a changed binary pin goes out only with a raised plugin version, and only to a release that exists.
+# The check reads the commit that is pushed, not the working tree.
+HEADS=$(git ls-remote --heads origin) || { echo "✗ Step 7: 讀不到 origin — 沒有 push" >&2; exit 1; }
+if [ -z "$HEADS" ]; then   # an empty remote: the first push of a new marketplace, nothing is published yet
+  bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" publish --plugin-dir "plugins/{plugin-name}" --base none && git push -u origin HEAD; exit
+fi
+DEFAULT=$(git ls-remote --symref origin HEAD | awk '/^ref:/{sub("refs/heads/","",$(2)); print $(2)}')
+[ -n "$DEFAULT" ] && [ "$(git branch --show-current)" = "$DEFAULT" ] || { echo "✗ Step 7: 目前的 branch 不是 origin 的預設 branch（${DEFAULT:-讀不到}）— 沒有 push" >&2; exit 1; }
+git fetch -q origin "$DEFAULT" && bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" publish --plugin-dir "plugins/{plugin-name}" --base "origin/$DEFAULT" && git push origin "$DEFAULT"
 ```
 
-`PUBLISH: refused`（exit 3）或 `unknown`（exit 1）時沒有 push：照那一行修好（它會寫出要升到哪一個號碼，或缺哪一個 release 檔），amend 之後重跑。
+`PUBLISH: refused`（exit 3）或 `unknown`（exit 1）時沒有 push：照那一行修好（它會寫出要升到哪一個號碼，或缺哪一個 release 檔），commit（或 amend）之後重跑：檢查看的是要推出去的 commit，只改工作目錄不算。原因是「repository … cannot be read」時，看 wrapper 確認它從哪個 repo 下載，加 `--repo owner/repo` 重跑；不要猜。ok 那一行寫著 `NOT CHECKED` 時，自己確認 release 存在而且有那個檔，才 push。
 
 ### Step 7.5: 版號 tag（#42）
 

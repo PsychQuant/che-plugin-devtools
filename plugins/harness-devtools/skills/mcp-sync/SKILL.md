@@ -114,6 +114,7 @@ lipo -info ~/bin/$BINARY_NAME 2>/dev/null
 
 **情況 A — mcpb/server 和 ~/bin 都是 universal**：
 - 直接比對 hash → 相同 = 一致
+- hash 不同而 `~/bin` 那一份是 Developer ID 簽章、`mcpb/server` 那一份是 ad-hoc（各跑一次 `codesign -dv`）：可能只差在上次安裝時重簽，看不出內容是否相同。照實說，問使用者要不要重新同步，不直接判成不一致
 
 **情況 B — mcpb/server 是 universal，~/bin 是 single-arch (arm64)**：
 - 從 mcpb/server 提取 arm64 slice 比對：
@@ -279,7 +280,7 @@ echo "=== Post-sync Verification ==="
 shasum -a 256 mcpb/server/$BINARY_NAME ~/bin/$BINARY_NAME
 ```
 
-兩者 hash 必須完全一致。
+兩者 hash 必須完全一致。例外只有一種：安裝時印了 `signature: signed again with DEVELOPER_ID`，那時 `~/bin` 那一份多了簽章，hash 一定不同，不算不一致。
 
 ### Step 2: 架構驗證
 

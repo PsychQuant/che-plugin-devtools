@@ -2,13 +2,13 @@
 
 ## Purpose
 
-TBD - created by archiving change 'idd-107-108-release-identity-and-plugin-version'. Update Purpose after archive.
+A new build keeps the permissions that users gave to the one before it, or the users are told that it does not.
 
 ## Requirements
 
 ### Requirement: The identity is compared the way macOS compares it
 
-`signing-identity.sh` SHALL take the designated requirement of the earlier file and ask `codesign` whether every architecture of the new file satisfies it. It SHALL answer `same` (exit 0), `changed` (exit 3), `no-earlier` (exit 4: no earlier file, or one signed ad-hoc or not at all) or `unknown` (exit 1). A question that could not be answered SHALL be `unknown`, never `same` or `no-earlier`. With `changed` it SHALL print the steps a user has to take. `mcp-deploy` and `cli-deploy` SHALL run it against the last published release before they publish, and SHALL stop on `changed` and on `unknown`.
+`signing-identity.sh` SHALL take the designated requirement of the earlier file and ask `codesign` whether every architecture of the new file satisfies it. It SHALL answer `same` (exit 0), `changed` (exit 3), `no-earlier` (exit 4: no earlier file, one signed ad-hoc, or a whole program or script without a signature) or `unknown` (exit 1). A question that could not be answered SHALL be `unknown`, never `same` or `no-earlier`: a file that is damaged, unreadable or not a program, and a failure of `codesign`, are such questions. With `changed` it SHALL print the steps a user has to take. A new file that satisfies the requirement but lacks an entitlement of the earlier one SHALL be `changed` too, with the entitlement named; `get-task-allow` of a debug build does not count. `mcp-deploy` and `cli-deploy` SHALL run it against the last published release before they publish, and SHALL stop on `changed` and on `unknown`.
 
 #### Scenario: A new build is compared with the last release
 
@@ -26,6 +26,18 @@ TBD - created by archiving change 'idd-107-108-release-identity-and-plugin-versi
 | ad-hoc | lasting, identifier A | 4 |
 | none | lasting, identifier A | 4 |
 
+##### Example: the earlier file cannot be read
+
+- **GIVEN** an earlier file that was cut short, or a web page saved in its place
+- **WHEN** the new binary is compared with it
+- **THEN** the answer is `unknown` with exit 1
+
+##### Example: the entitlements of the earlier file
+
+- **GIVEN** an earlier file with `com.apple.security.automation.apple-events`
+- **WHEN** a new file with the same requirement and without that entitlement is compared
+- **THEN** the exit is 3 and the entitlement is named
+
 ##### Example: GitHub does not answer
 
 - **GIVEN** the list of releases cannot be read
@@ -35,7 +47,7 @@ TBD - created by archiving change 'idd-107-108-release-identity-and-plugin-versi
 ---
 ### Requirement: A local install keeps the identity or says it changed
 
-`signing-identity.sh install` SHALL put the new file in place by a rename. It SHALL keep a valid signature as built. Without one it SHALL sign with `DEVELOPER_ID` when that is set and ad-hoc otherwise, under the identifier of the file installed before. After the install it SHALL compare with the file installed before and print the steps when the identity changed. When it cannot sign or copy, it SHALL leave the earlier file as it was. No skill SHALL sign a file in `~/bin` ad-hoc by any other way.
+`signing-identity.sh install` SHALL put the new file in place by a rename. It SHALL keep a valid signature as built. Without one it SHALL sign with `DEVELOPER_ID` when that is set and ad-hoc otherwise, under the identifier of the file installed before; signed with `DEVELOPER_ID`, a build without entitlements gets those of that file. After the install it SHALL compare with the file installed before and print the steps when the identity changed. When it cannot sign or copy, or the target is a link, it SHALL leave the earlier file as it was and say so. No skill SHALL sign a file in `~/bin` ad-hoc by any other way; the `install` recipe that `mcp-sign-pipeline` writes into a project does the same with the fixed identifier, because the project cannot call this script.
 
 #### Scenario: A build is installed over an earlier one
 

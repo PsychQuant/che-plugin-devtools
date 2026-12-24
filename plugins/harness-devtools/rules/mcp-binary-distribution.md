@@ -168,7 +168,7 @@ MCP source repo (e.g. che-msg)              Plugin marketplace repo
               │                                       │
               ├─ Build binary                        ├─ Bump plugin.json version
               ├─ Create GitHub Release              ├─ Update marketplace.json
-              └─ Phase 4: bump plugin (opt-in) ──► └─ 使用者裝了就拿到新 binary
+              └─ Phase 4: bump plugin (固定) ───► └─ 使用者裝了就拿到新 binary
                       ↑
                       └── 如果跳過 Phase 4，plugin-deploy 必須 block
 ```
@@ -177,7 +177,7 @@ MCP source repo (e.g. che-msg)              Plugin marketplace repo
 
 | 場景 | 順序 |
 |------|------|
-| **只改 MCP code（修 bug、加 tool）** | `mcp-deploy` → Phase 4 opt-in → plugin 自動 bump |
+| **只改 MCP code（修 bug、加 tool）** | `mcp-deploy` → Phase 4 Step A（固定）更新每一個帶這個 binary 的 plugin，pin 與 plugin version 一起升（只有第一次做成 plugin 是可選的） |
 | **只改 plugin shell（wrapper、skill、agent）** | `plugin-deploy` 即可，binary 不需動 |
 | **同時改兩邊** | 先 `mcp-deploy` 發 release，再 `plugin-deploy` |
 

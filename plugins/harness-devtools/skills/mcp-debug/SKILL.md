@@ -331,6 +331,8 @@ file mcpb/server/$BINARY_NAME
 file ~/bin/$BINARY_NAME
 ```
 
+兩個 hash 要一致。例外只有一種：安裝時印了 `signature: signed again with DEVELOPER_ID`，那時 `~/bin` 那一份多了簽章，hash 一定不同，不算不一致。
+
 ### Step 3: 重啟 Server
 
 ```bash

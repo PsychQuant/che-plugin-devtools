@@ -2,13 +2,13 @@
 
 ## Purpose
 
-TBD - created by archiving change 'idd-107-108-release-identity-and-plugin-version'. Update Purpose after archive.
+Every new binary reaches the people who installed its plugin.
 
 ## Requirements
 
 ### Requirement: The plugin version rises with the binary pin
 
-When the binary pin of a plugin changes, the plugin's own version SHALL rise in the same change: to the new pin when it was equal to the old one, and by at least a patch step otherwise. `plugin-update` SHALL NOT offer to raise the pin alone. Before every push of a plugin, `plugin-update` and `plugin-deploy` SHALL run `plugin-release-check.sh publish`, which compares with the published state and refuses (exit 3) a changed pin whose version did not rise, or whose release is missing or lacks the declared file. What cannot be decided SHALL be `unknown` (exit 1) and SHALL NOT be pushed. When the pin itself cannot be read, the files that hold it SHALL be compared instead.
+When the binary pin of a plugin changes, the plugin's own version SHALL rise in the same change: to the new pin when it was equal to the old one, and by at least a patch step otherwise. `plugin-update` SHALL NOT offer to raise the pin alone. Before every push of a plugin, `plugin-update` and `plugin-deploy` SHALL run `plugin-release-check.sh publish`, which compares the commit that will be pushed, not the working tree, with the published state and refuses (exit 3) a changed or removed pin whose version did not rise, or whose release is missing or lacks the declared file. What cannot be decided SHALL be `unknown` (exit 1) and SHALL NOT be pushed. A release SHALL count as checked only when the repository of the wrapper is known, from the wrapper or from `--repo`. When the pin itself cannot be read, the files of the plugin other than its texts SHALL be compared instead, and the answer SHALL say that the release was not checked. A wrapper that reads the plugin version as its pin MAY name a version without a release only when it falls back to the last release.
 
 #### Scenario: A changed pin is about to be pushed
 
@@ -25,6 +25,18 @@ When the binary pin of a plugin changes, the plugin's own version SHALL rise in 
 | 2.0.0 and 1.4.0 | 2.1.0 and 1.3.0 | 3 |
 | 2.0.0 and 1.4.0 | 9.9.9 (no such release) and 1.4.1 | 3 |
 
+##### Example: the raised version is not committed
+
+- **GIVEN** a commit with pin 2.1.0 and version 1.4.0, and version 1.4.1 only in the working tree
+- **WHEN** the plugin is checked before the push
+- **THEN** the exit is 3
+
+##### Example: the repository of the wrapper cannot be read
+
+- **GIVEN** a raised pin and version, and a wrapper with `REPO="${TOOL_REPO:-o/tool}"`
+- **WHEN** the plugin is checked without `--repo`
+- **THEN** the exit is 1
+
 ##### Example: the next version
 
 - **GIVEN** a plugin at 0.13.25 with pin 0.13.0, and one at 6.1.0 with pin 6.1.0
@@ -34,7 +46,7 @@ When the binary pin of a plugin changes, the plugin's own version SHALL rise in 
 ---
 ### Requirement: Deploying a binary updates the plugins that ship it
 
-After the release, `mcp-deploy` and `cli-deploy` SHALL list the plugins on the computer that download from the repository and SHALL run `plugin-update` for each, without asking whether to. A plugin whose repository cannot be read SHALL be named, not left out in silence.
+After the release, `mcp-deploy` and `cli-deploy` SHALL list the plugins on the computer that download from the repository, each once for its marketplace, and SHALL run `plugin-update` for each, without asking whether to. A plugin whose download site cannot be read SHALL be listed when its files name the repository, and SHALL be named with exit 3 when they have only the name without the owner. A marketplace of which only the installed copy is on the computer SHALL be read there, and that SHALL be said. "No plugin" SHALL be concluded only from exit 0.
 
 #### Scenario: A release has been published
 
@@ -46,3 +58,15 @@ After the release, `mcp-deploy` and `cli-deploy` SHALL list the plugins on the c
 - **GIVEN** a marketplace with a plugin that downloads from `o/tool` and one without a binary
 - **WHEN** the plugins that ship `o/tool` are listed
 - **THEN** one line names the first plugin, its marketplace and its folder
+
+##### Example: the download site cannot be read
+
+- **GIVEN** a wrapper with `REPO="${TOOL_REPO:-o/tool}"`
+- **WHEN** the plugins that ship `o/tool` are listed
+- **THEN** the plugin is listed
+
+##### Example: only an installed copy is here
+
+- **GIVEN** a marketplace that is installed in Claude Code and has no source checkout on the computer
+- **WHEN** the plugins that ship its binary are listed
+- **THEN** the plugin is listed, with a note that its source was not found
