@@ -44,3 +44,21 @@ final class Sandbox {
 func json(_ text: String) throws -> [String: Any] {
     try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] ?? [:]
 }
+
+extension System {
+    /// The real tools, with Xcode's intermediate files in the sandbox instead of the user's DerivedData.
+    static func inside(_ sandbox: Sandbox) -> System {
+        var system = System.live
+        let derivedData = sandbox.root.appending(path: ".derived-data").filePath
+        system.run = { executable, arguments, directory, environment in
+            let extra = arguments.first == "xcodebuild" ? ["-IDECustomDerivedDataLocation=\(derivedData)"] : []
+            return try Tool.run(URL(filePath: executable), arguments + extra, in: directory, environment: environment)
+        }
+        return system
+    }
+}
+
+/// The commands a test ran, in order.
+final class CommandLog {
+    var commands: [[String]] = []
+}

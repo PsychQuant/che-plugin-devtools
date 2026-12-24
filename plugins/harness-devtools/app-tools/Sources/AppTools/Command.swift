@@ -12,6 +12,10 @@ public enum ToolStatus: Int32, Sendable {
     case invalid = 4
     /// The decisions disagree with the code, or a tool that was run failed.
     case failed = 5
+    /// The outcome is unknown. Check it before trying again.
+    case unknown = 6
+    /// Apple is still working on it.
+    case processing = 7
 }
 
 public struct CommandResult: Equatable, Sendable {
@@ -51,15 +55,29 @@ public enum AppToolsCommand {
       project-info     --project-dir DIR [--scheme NAME]
       new-project      --templates DIR --output DIR --name NAME --bundle-id ID --platforms LIST
                        [--display-name TEXT] [--launch-at-login]
+      sign             --manifest FILE --identity ID
+      notarize         --input DIR --output ZIP --profile NAME --state-dir DIR
+      verify-zip       --zip FILE --sha256 HEX --team ID --bundle-id ID --version V
+                       [--nested PATH --nested-bundle-id ID --nested-version V]
+      testflight preflight --project-dir DIR --scheme NAME --platform ios|macos
+      testflight export    （同上） --output-dir DIR [--allow-provisioning-updates]
+      testflight upload    （同上） --file FILE --sha256 HEX
+      testflight status    （同上） --build N [--wait-minutes M]
     LIST 以逗號分隔，例如 iOS,macOS。
     """
 
-    public static func run(_ arguments: [String]) -> CommandResult {
+    public static func run(_ arguments: [String]) -> CommandResult { run(arguments, system: .live) }
+
+    static func run(_ arguments: [String], system: System) -> CommandResult {
         do {
             switch arguments.first {
             case "decisions": return try DecisionsCommand.run(Array(arguments.dropFirst()))
-            case "project-info": return try ProjectInfoCommand.run(Array(arguments.dropFirst()))
+            case "project-info": return try ProjectInfoCommand.run(Array(arguments.dropFirst()), system: system)
             case "new-project": return try NewProjectCommand.run(Array(arguments.dropFirst()))
+            case "sign": return try SignCommand.run(Array(arguments.dropFirst()), system: system)
+            case "notarize": return try NotarizeCommand.run(Array(arguments.dropFirst()), system: system)
+            case "verify-zip": return try VerifyZipCommand.run(Array(arguments.dropFirst()), system: system)
+            case "testflight": return try TestFlightCommand.run(Array(arguments.dropFirst()), system: system)
             case let name?: throw CommandFailure(.usage, "不認得的子指令：\(name)\n\(usage)")
             case nil: throw CommandFailure(.usage, usage)
             }
@@ -108,6 +126,13 @@ struct Options {
         let path = try required(name)
         let url = URL(filePath: path, directoryHint: .isDirectory).standardizedFileURL
         guard url.isDirectory else { throw CommandFailure(.usage, "\(name) 不是資料夾：\(path)") }
+        return url
+    }
+
+    func file(_ name: String) throws -> URL {
+        let path = try required(name)
+        let url = URL(filePath: path).standardizedFileURL
+        guard url.exists, !url.isDirectory else { throw CommandFailure(.usage, "\(name) 不是檔案：\(path)") }
         return url
     }
 

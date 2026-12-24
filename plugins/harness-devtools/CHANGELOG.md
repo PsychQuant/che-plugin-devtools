@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-24
+
+### Added
+
+- 新增 `/harness-devtools:app-deploy`：將 macOS App 簽章、公證、附票證、打包成 ZIP，發布到 GitHub Release，再下載回來核對。送公證與公開發布都要使用者點名或確認。
+- 新增 `/harness-devtools:app-testflight`：檢查版本與組建編號、匯出、上傳 App Store Connect，等到處理完成。macOS 走同一套流程，但還沒有實際上傳過。
+- `app-tools` 新增 `sign`（依清單由內而外簽章）、`notarize`（中斷後接續原送件，不重送）、`verify-zip` 與 `testflight`（`preflight`、`export`、`upload`、`status`）。
+
+### Changed
+
+- `app-update` 只管安裝與更新，發布的說明移到 `app-deploy`。
+- ZIP 驗證另外拒絕 ZIP64、加密、重複檔名，以及檔案標頭和目錄紀錄不一致的壓縮檔。
+
+### Removed
+
+- **BREAKING**：移除 `skills/app-update/scripts/verify-app-zip.sh`，改用 `app-tools verify-zip`，不再需要 Python。引數對應：第 1 到 5 個是 `--zip`、`--sha256`、`--team`、`--bundle-id`、`--version`，第 6 到 8 個是 `--nested`、`--nested-bundle-id`、`--nested-version`。結束碼由 64／1 改為 2（引數錯誤）／5（檢查沒過）。
+
 ## [2.10.0] - 2026-12-24
 
 ### Added

@@ -1,6 +1,6 @@
 # harness-devtools
 
-harness-devtools 2.10.0 提供 27 個 Claude Code 技能，協助開發者建置、發布與更新工具。
+harness-devtools 2.11.0 提供 29 個 Claude Code 技能，協助開發者建置、發布與更新工具。
 
 ## 安裝
 
@@ -12,7 +12,7 @@ harness-devtools 2.10.0 提供 27 個 Claude Code 技能，協助開發者建置
 
 ## 選擇技能
 
-- **iOS／macOS App** 的專案建立與產品決定使用 [app-create](skills/app-create/SKILL.md)；macOS App 的安裝、更新與公證使用 [app-update](skills/app-update/SKILL.md)。
+- **iOS／macOS App** 的專案建立與產品決定使用 [app-create](skills/app-create/SKILL.md)，上傳 TestFlight 使用 [app-testflight](skills/app-testflight/SKILL.md)。macOS App 公證後公開下載使用 [app-deploy](skills/app-deploy/SKILL.md)，更新已安裝的 App 使用 [app-update](skills/app-update/SKILL.md)。
 - **Claude Code 外掛**使用 `plugin-*` 系列。
 - **MCP server** 使用 `mcp-*` 系列。
 - **Swift 命令列工具**使用 `cli-*` 系列。
@@ -35,7 +35,7 @@ harness-devtools 2.10.0 提供 27 個 Claude Code 技能，協助開發者建置
 
 ## 先看這個：哪個 skill、什麼順序
 
-下面的表把 27 個 skill 逐條列出，但**逐條列表答不出「現在該跑哪一個」**——
+下面的表把 29 個 skill 逐條列出，但**逐條列表答不出「現在該跑哪一個」**——
 而選錯的代價不對稱：`plugin-update` 對一個還沒上架的 plugin 會走進錯誤的 repo
 （#16）。
 
@@ -78,15 +78,17 @@ binary（che-telegram-mcp 兩支 wrapper），Phase 1.5 與 Phase 5 逐 wrapper 
 | Skill | 用途 |
 |---|---|
 | [`/harness-devtools:app-create`](skills/app-create/SKILL.md) | 建立 SwiftUI App 專案（iOS、macOS 或兩者），並把「要不要登入時開啟」「要發布到哪裡」這類決定記在 `app-decisions.json`。也能替既有的 App 補問。 |
-| [`/harness-devtools:app-update`](skills/app-update/SKILL.md) | 安裝時取代舊版，保留設定，啟動失敗時回復。可逐層驗證安裝程式和 App 的簽章、公證及下載檔。 |
+| [`/harness-devtools:app-testflight`](skills/app-testflight/SKILL.md) | 檢查組建編號、匯出並上傳 App Store Connect，等到處理完成。macOS 版還沒有實際上傳過。 |
+| [`/harness-devtools:app-deploy`](skills/app-deploy/SKILL.md) | 將 macOS App 簽章、公證、打包，發布到 GitHub Release，再下載回來核對。 |
+| [`/harness-devtools:app-update`](skills/app-update/SKILL.md) | 安裝時取代舊版，保留設定，啟動失敗時回復。 |
 
 `app-create` 需要 Xcode；建立新專案另需 [XcodeGen](https://github.com/yonaskolb/XcodeGen)（`brew install xcodegen`）。共用程式是 [`app-tools`](app-tools)，第一次使用時在你的 Mac 上編譯，約一分鐘。範本在 [`templates/app`](templates/app)。
 
 只要實作與測試時，可輸入 `/harness-devtools:app-update 讓安裝程式自動取代已安裝的舊版，只在暫存目錄驗證。`
 
-要一併發布和更新本機時，可輸入 `/harness-devtools:app-update 將新版送 Apple 公證，用最終 ZIP 更新這台 Mac，驗證成功再發布到 GitHub。`
+要公開發布時，可輸入 `/harness-devtools:app-deploy 將新版送 Apple 公證並發布到 GitHub。`
 
-[發行與下載驗證](skills/app-update/references/distribution.md) 提供單一 App 及內含 App 的安裝程式兩種用法。
+[發行與下載驗證](skills/app-deploy/references/distribution.md) 提供單一 App 及內含 App 的安裝程式兩種用法。`app-testflight` 需要 App Store Connect 的團隊 API 金鑰。
 
 ### Plugin 生命週期
 

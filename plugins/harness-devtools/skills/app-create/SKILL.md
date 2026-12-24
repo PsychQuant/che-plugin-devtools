@@ -1,6 +1,6 @@
 ---
 name: app-create
-description: iOS／macOS App 專案的建立與產品決定。使用者要新建 iPhone、iPad 或 Mac App，或要替既有的 App 專案補上、修改產品決定（要不要「登入時開啟」、要發布到 TestFlight 還是 GitHub Release）時使用。把決定記在 app-decisions.json，同一題只問一次。安裝更新、簽章與公證用 app-update；命令列工具用 cli-new-app；MCP server 用 mcp-new-app；網頁 App 不適用。
+description: iOS／macOS App 專案的建立與產品決定。使用者要新建 iPhone、iPad 或 Mac App，或要替既有的 App 專案補上、修改產品決定（要不要「登入時開啟」、要發布到 TestFlight 還是 GitHub Release）時使用。把決定記在 app-decisions.json，同一題只問一次。安裝與更新用 app-update；發布用 app-deploy 或 app-testflight；命令列工具用 cli-new-app；MCP server 用 mcp-new-app；網頁 App 不適用。
 ---
 
 # 建立 App 與記錄產品決定

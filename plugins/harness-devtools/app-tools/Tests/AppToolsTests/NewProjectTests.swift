@@ -18,13 +18,13 @@ struct NewProjectTests {
         let created = AppToolsCommand.run(["new-project"] + newProjectArguments(in: sandbox.root, platforms: platforms, "--display-name", #"範例 "A": #1"#))
         #expect(created.status == .ok, "\(created.errors)")
         #expect(created.output == "project.yml\nExample/ExampleApp.swift\nExample/ContentView.swift\nExample.xcodeproj\n")
-        let info = AppToolsCommand.run(["project-info", "--project-dir", sandbox.root.filePath])
+        let info = AppToolsCommand.run(["project-info", "--project-dir", sandbox.root.filePath], system: .inside(sandbox))
         #expect(info.status == .ok, "\(info.errors)")
         #expect(try json(info.output) as NSDictionary == [
             "bundle_id": "org.example.app", "version": "0.1.0", "build": "1",
             "platforms": platforms.split(separator: ",").map(String.init), "product_name": "Example"
         ] as NSDictionary)
-        #expect(AppToolsCommand.run(["project-info", "--project-dir", sandbox.root.filePath, "--scheme", "Other"]).status == .usage)
+        #expect(AppToolsCommand.run(["project-info", "--project-dir", sandbox.root.filePath, "--scheme", "Other"], system: .inside(sandbox)).status == .usage)
     }
 
     /// One after another in one build directory: only the compiled SDK modules are kept between builds.

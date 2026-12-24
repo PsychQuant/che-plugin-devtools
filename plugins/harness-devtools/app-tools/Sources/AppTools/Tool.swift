@@ -15,7 +15,8 @@ struct Tool {
             .first { FileManager.default.isExecutableFile(atPath: $0.filePath) && !$0.isDirectory }
     }
 
-    static func run(_ executable: URL, _ arguments: [String], in directory: URL) throws -> Output {
+    static func run(_ executable: URL, _ arguments: [String], in directory: URL,
+                    environment: [String: String]? = nil) throws -> Output {
         let files = FileManager.default
         let scratch = files.temporaryDirectory.appending(path: "app-tools-\(UUID().uuidString)", directoryHint: .isDirectory)
         try files.createDirectory(at: scratch, withIntermediateDirectories: true)
@@ -29,6 +30,7 @@ struct Tool {
         process.executableURL = executable
         process.arguments = arguments
         process.currentDirectoryURL = directory
+        if let environment { process.environment = environment }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = try FileHandle(forWritingTo: output)
         process.standardError = try FileHandle(forWritingTo: errors)
