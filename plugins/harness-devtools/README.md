@@ -7,7 +7,7 @@ harness-devtools 2.9.0 提供 26 個 Claude Code 技能，協助開發者建置�
 在 Claude Code 輸入以下指令。
 
 ```text
-/plugin install harness-devtools --marketplace PsychQuant/che-plugin-devtools
+/plugin install harness-devtools --marketplace PsychQuantAgent/che-plugin-devtools
 ```
 
 ## 選擇技能
@@ -148,10 +148,10 @@ binary（che-telegram-mcp 兩支 wrapper），Phase 1.5 與 Phase 5 逐 wrapper 
 source scripts/resolve-marketplace.sh
 
 resolve_marketplace_root che-plugin-devtools
-# → ~/Developer/che-plugin-devtools
+# → ~/Developer/PsychQuantAgent/che-plugin-devtools
 
 find_plugin_marketplace harness-devtools
-# → che-plugin-devtools|~/Developer/che-plugin-devtools|~/Developer/che-plugin-devtools/plugins/harness-devtools
+# → che-plugin-devtools|~/Developer/PsychQuantAgent/che-plugin-devtools|~/Developer/PsychQuantAgent/che-plugin-devtools/plugins/harness-devtools
 #   三欄（#18）：第三欄是 manifest plugins[].source 解析出的 plugin 目錄
 
 resolve_plugin_dir ~/Developer/che-keychain che-keychain

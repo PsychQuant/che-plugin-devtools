@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- repo 由 `PsychQuant` 移到 `PsychQuantAgent` 組織；安裝說明與連結改用新網址，marketplace 名稱不變。
+- `test-resolve-marketplace.sh` 改從 git 推算本 repo 的位置，不再假設它直接放在 `~/Developer` 底下。
+
 ## [2.9.0] - 2026-12-20
 
 ### Added

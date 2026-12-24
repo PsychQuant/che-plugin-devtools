@@ -5,7 +5,7 @@ Claude Code plugin 開發工具鏈的獨立 marketplace。
 ## 安裝
 
 ```bash
-claude plugin marketplace add PsychQuant/che-plugin-devtools
+claude plugin marketplace add PsychQuantAgent/che-plugin-devtools
 claude plugin install harness-devtools@che-plugin-devtools
 claude plugin install doc-guardian@che-plugin-devtools
 ```

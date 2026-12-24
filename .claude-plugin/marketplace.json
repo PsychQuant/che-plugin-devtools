@@ -5,7 +5,7 @@
   "owner": {
     "name": "Che Cheng"
   },
-  "homepage": "https://github.com/PsychQuant/che-plugin-devtools",
+  "homepage": "https://github.com/PsychQuantAgent/che-plugin-devtools",
   "plugins": [
     {
       "name": "harness-devtools",
