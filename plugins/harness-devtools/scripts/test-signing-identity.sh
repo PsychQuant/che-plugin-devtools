@@ -43,6 +43,13 @@ for f in empty html cut closed; do
   run check --old "$T/$f" --new "$T/v1";   want "the earlier file is damaged or not a program ($f): unknown, not no-earlier" 1 "IDENTITY: unknown"
   run check --old "$T/v1" --new "$T/$f";   want "the new file is damaged or not a program ($f): unknown, not changed" 1 "IDENTITY: unknown"
 done
+mkdir "$T/shut"; cp "$T/v1" "$T/shut/tool"; chmod 000 "$T/shut"
+run check --old "$T/shut/tool" --new "$T/v1"; want "the folder of the earlier file cannot be entered: unknown, not absent" 1 "IDENTITY: unknown"
+chmod 755 "$T/shut"
+# the linker signs arm64 and not x86_64: codesign then calls the whole file unsigned, and it is neither damaged nor lasting
+echo 'int main(void){return 7;}' > "$T/l.c"; xcrun clang -arch arm64 -arch x86_64 -o "$T/linker" "$T/l.c"
+run check --old "$T/linker" --new "$T/v1"; want "the earlier file has only the linker's signature: nothing to lose" 4 "IDENTITY: no-earlier"
+run check --old "$T/v1" --new "$T/linker"; want "the new file has only the linker's signature: changed" 3 "IDENTITY: changed"
 SI_CODESIGN="$T/cs-broken" run check --old "$T/v1" --new "$T/v2"; want "codesign fails while it reads: unknown" 1 "IDENTITY: unknown"
 
 echo "== released"
@@ -99,6 +106,22 @@ run check --old "$T/e1" --new "$T/e2";     want "the same entitlements: same" 0 
 run check --old "$T/e1" --new "$T/v2";     want "one is missing in the new file: not same, and it is named" 3 "com.apple.security.automation.apple-events"
 run check --old "$T/v1" --new "$T/e2";     want "one more than before: same" 0 "IDENTITY: same"
 run check --old "$T/dbg" --new "$T/v2";    want "the entitlement of a debug build is not missed" 0 "IDENTITY: same"
+ent '<key>com.apple.security.automation.apple-events</key><false/>' off
+ent '<key>com.apple.security.application-groups</key><array><string>a</string><string>b</string></array>' two
+ent '<key>com.apple.security.application-groups</key><array><string>a</string></array>' one
+cp "$T/v2" "$T/eoff"; signed eoff off; cp "$T/v1" "$T/etwo"; signed etwo two; cp "$T/v2" "$T/eone"; signed eone one
+run check --old "$T/e1" --new "$T/eoff";   want "an entitlement was turned off: not same" 3 "automation.apple-events"
+run check --old "$T/etwo" --new "$T/eone"; want "a list lost a value: not same" 3 "application-groups"
+run check --old "$T/eone" --new "$T/etwo"; want "a list gained a value: same" 0 "IDENTITY: same"
+lipo "$T/e2" -thin arm64 -output "$T/a"; lipo "$T/v2" -thin x86_64 -output "$T/b"; lipo -create "$T/a" "$T/b" -output "$T/half"
+run check --old "$T/e1" --new "$T/half";   want "one architecture lacks it: not same" 3 "automation.apple-events"
+cat > "$T/cs-noent" <<'C'
+#!/bin/sh
+case " $* " in *" --entitlements - "*) echo "cannot read" >&2; exit 1 ;; esac
+exec /usr/bin/codesign "$@"
+C
+chmod 755 "$T/cs-noent"
+SI_CODESIGN="$T/cs-noent" run check --old "$T/e1" --new "$T/v2"; want "the entitlements cannot be read: unknown, not same" 1 "IDENTITY: unknown"
 # a stand-in that signs like a certificate would: any --sign becomes an ad-hoc one with a requirement that lasts
 cat > "$T/cs-cert" <<'C'
 #!/bin/bash
@@ -112,6 +135,11 @@ C
 chmod 755 "$T/cs-cert"; cp "$T/e1" "$D"
 SI_CODESIGN="$T/cs-cert" DEVELOPER_ID=stand-in run install --from "$T/adhoc" --to "$D"
 want "signed again over a file with entitlements: they are kept" 0 "IDENTITY: same"
+ent '<key>com.apple.security.automation.apple-events</key><true/><key>com.apple.security.get-task-allow</key><true/>' mixed
+cp "$T/v1" "$T/bin/dbg"; cp "$T/v1" "$T/mix"; signed mix mixed; cp "$T/mix" "$T/bin/dbg"
+SI_CODESIGN="$T/cs-cert" DEVELOPER_ID=stand-in run install --from "$T/adhoc" --to "$T/bin/dbg"
+if codesign -d --entitlements - --xml "$T/bin/dbg" 2>/dev/null | grep -q get-task-allow; then bad "the entitlement of a debug build was carried over"; else ok "…without the one of a debug build"; fi
+rm -f "$T/bin/dbg"
 if codesign -d --entitlements - --xml "$D" 2>/dev/null | grep -q automation.apple-events; then ok "…in the installed file"; else bad "the entitlements are gone"; fi
 
 echo "== the skills and the template use it"

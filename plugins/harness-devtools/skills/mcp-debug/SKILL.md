@@ -320,7 +320,7 @@ fi
 bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" install --from mcpb/server/$BINARY_NAME --to ~/bin/$BINARY_NAME
 ```
 
-印出 `IDENTITY: changed`（exit 3）時，先前給過的權限已經失效：把印出的步驟原樣告訴使用者（#107）。
+印出 `IDENTITY: changed`（exit 3）時，先前給過的權限已經失效：把印出的步驟原樣告訴使用者（#107）。印出 `lacks entitlements` 時是另一回事：身分沒變，是重建的檔少了權限宣告，使用者不必重新授權；用專案的 `Entitlements.plist` 重簽再裝一次。
 
 #### 驗證同步
 

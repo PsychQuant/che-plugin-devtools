@@ -4,14 +4,15 @@
 # Claude Code keeps an installed plugin by the plugin's own version. When only the binary pin changes, that version stays
 # the same, no installed plugin is replaced, and the new binary reaches nobody. So the version rises with every pin.
 #
-#   plugin-release-check.sh publish --plugin-dir <dir> [--base <ref>] [--repo <owner/repo>]
+#   plugin-release-check.sh publish --plugin-dir <dir> [--base <ref>] [--repo <owner/repo>] [--release-checked]
 #   plugin-release-check.sh next    --version <x.y.z> --old-pin <x.y.z> --new-pin <x.y.z>
 #   plugin-release-check.sh ships   --repo <owner/repo>
 #
 # publish compares HEAD, the commit that a push sends, with what is published (<base>, by default the branch's upstream),
 #   and prints one line `PUBLISH: <word> — <text>`. What is not committed does not count. `--base none`: nothing is published yet.
-#   0  ok       the pin did not change, or the plugin version rose with it and the release has the files. Where the pin
-#               itself cannot be read, the files of the plugin are compared instead, and the line says NOT CHECKED: its release
+#   0  ok       the pin did not change, or the plugin version rose with it and the release has the files
+#   4  unchecked  the version rose, but the pin cannot be read (the files of the plugin were compared instead), so nobody knows
+#               whether its release exists. Not a pass: look at the release, then run it again with --release-checked
 #   3  refused  the pin changed (or went away) and the version did not rise, or the release or one of its files is missing
 #   1  unknown  it could not be decided. Not a pass. When only the repository of a wrapper is missing, --repo gives it
 #   2  usage
@@ -27,9 +28,10 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/plugin-binary-meta.sh" && . "$HERE/resolve-marketplace.sh" || { echo "plugin-release-check: the helper scripts next to this file could not be loaded" >&2; exit 1; }
 set +e
+export GIT_OPTIONAL_LOCKS=0   # git status must not write the index of the user
 TMP=""; trap '[ -z "$TMP" ] || rm -rf "$TMP"' EXIT
 
-usage() { printf 'plugin-release-check: %s\nusage: plugin-release-check.sh publish --plugin-dir D [--base REF] [--repo O/R] | next --version V --old-pin P --new-pin N | ships --repo O/R\n' "$1" >&2; exit 2; }
+usage() { printf 'plugin-release-check: %s\nusage: plugin-release-check.sh publish --plugin-dir D [--base REF] [--repo O/R] [--release-checked] | next --version V --old-pin P --new-pin N | ships --repo O/R\n' "$1" >&2; exit 2; }
 say() { printf 'PUBLISH: %s — %s\n' "$1" "$2"; }
 unknown() { say unknown "$1"; exit 1; }
 refused() { say refused "$1"; exit 3; }
@@ -59,16 +61,19 @@ state() {
   esac
   # No wrapper in bin/ or hooks/ has a pin. That is "none" only when nothing else points to one.
   PIN=""
-  if [ -n "$(plugin_binary_version_key "$MANIFEST" 2>/dev/null)" ] || downloads_elsewhere "$1"; then PIN_KIND=unread; return 0; fi
+  if [ -e "$1/.gitlinks" ] || [ -n "$(plugin_binary_version_key "$MANIFEST" 2>/dev/null)" ] || downloads_elsewhere "$1"; then PIN_KIND=unread; return 0; fi
   plugin_is_binary_backed "$1" "$MANIFEST" >/dev/null; [ $? != 4 ] || PIN_KIND=unread
   return 0
 }
 # export_tree <root> <tree> <to>: the files of a tree as they are checked out
-export_tree() { mkdir -p "$3" && GIT_INDEX_FILE="$TMP/index" git -C "$1" read-tree "$2" && GIT_INDEX_FILE="$TMP/index" git -C "$1" checkout-index -a -q --prefix="$3/"; }
+# A submodule is an empty folder there; its commit is written down in .gitlinks, so that a changed one is seen.
+export_tree() { mkdir -p "$3" && git -C "$1" ls-tree -r "$2" | grep '^160000 ' > "$3/.gitlinks"; [ -s "$3/.gitlinks" ] || rm -f "$3/.gitlinks"
+  [ -d "$3" ] && GIT_INDEX_FILE="$TMP/index" git -C "$1" read-tree "$2" && GIT_INDEX_FILE="$TMP/index" git -C "$1" checkout-index -a -q --prefix="$3/"; }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
-DIR=""; BASE=""; VERSION=""; OLD=""; NEW=""; REPO=""
+CHECKED=no; DIR=""; BASE=""; VERSION=""; OLD=""; NEW=""; REPO=""
 while [ $# -gt 0 ]; do
+  if [ "$1" = --release-checked ]; then CHECKED=yes; shift; continue; fi
   [ $# -ge 2 ] && [ -n "$2" ] || usage "$1 needs a value"
   case "$1" in
     --plugin-dir) DIR=$2 ;; --base) BASE=$2 ;; --version) VERSION=$2 ;; --old-pin) OLD=$2 ;; --new-pin) NEW=$2 ;; --repo) REPO=$2 ;;
@@ -84,7 +89,7 @@ publish() {
   # git's own spelling of the path: a file system that ignores case accepts others
   rel=$(git -C "$dir" rev-parse --show-prefix) || unknown "$DIR is not in a git repository"
   rel=${rel%/}
-  rel=$(git -C "$root" -c core.quotePath=false ls-files --full-name -- ":(icase,literal)$rel" 2>/dev/null | head -1 | cut -c1-"${#rel}") || rel=""
+  [ -z "$rel" ] || rel=$(git -C "$root" -c core.quotePath=false ls-files --full-name -- ":(icase,literal)$rel" 2>/dev/null | head -1 | cut -c1-"${#rel}") || rel=""
   [ -n "$rel" ] || rel=$(git -C "$dir" rev-parse --show-prefix | sed 's#/$##')
   if [ -z "$BASE" ]; then
     BASE=$(git -C "$root" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || unknown "this branch has no upstream to compare with; give --base"
@@ -99,6 +104,14 @@ publish() {
   state "$TMP/now" || unknown "$DIR has no plugin manifest in HEAD"
   now=$PIN; nowkind=$PIN_KIND; nowv=$VER; MANIFEST_NOW=$MANIFEST; mrel=${MANIFEST#"$TMP/now/"}
   waskind=none; was=""; wasv=""
+  # Another folder name does not make a new plugin: the published one is looked up by the name in its manifest.
+  if [ "$base" != none ] && ! git -C "$root" cat-file -e "$base:$rel" 2>/dev/null; then
+    from=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$MANIFEST_NOW" 2>/dev/null)
+    case "$from" in ''|*[!A-Za-z0-9._-]*) ;; *)
+      from=$(git -C "$root" grep -lE "\"name\"[[:space:]]*:[[:space:]]*\"$(printf '%s' "$from" | sed 's/\./\\./g')\"" "$base" -- ':(glob)**/plugin.json' 2>/dev/null | sed "s/^$base://; s#/*plugin\.json\$##; s#/*\.claude-plugin\$##" | sort -u)
+      if [ "$(printf '%s\n' "$from" | grep -c .)" = 1 ]; then rel=$from; fi ;;
+    esac
+  fi
   if [ "$base" != none ] && tree=$(git -C "$root" rev-parse -q --verify "$base:$rel" 2>/dev/null); then
     export_tree "$root" "$tree" "$TMP/was" || unknown "the published plugin could not be read from $BASE"
     # A folder without a manifest was not a plugin yet. One with a manifest whose version cannot be read is not "new".
@@ -157,7 +170,10 @@ publish() {
 $rows
 EOF
   [ -z "$open" ] || unknown "the repository that $open downloads from cannot be read, so its release was not checked: give it with --repo owner/repo"
-  if [ "$nowkind" = unread ]; then say ok "the plugin version rose (${wasv:-new} → $nowv). NOT CHECKED: the pin cannot be read, so look yourself that its release exists and has the file$dirty"; return 0; fi
+  if [ "$nowkind" = unread ]; then
+    if [ "$CHECKED" = yes ]; then say ok "the plugin version rose (${wasv:-new} → $nowv); the pin cannot be read, and its release was looked at by hand$dirty"; return 0; fi
+    say unchecked "the plugin version rose (${wasv:-new} → $nowv), but the pin cannot be read. Look at the release that it names: does it exist, and does it have the file? Then run this again with --release-checked$dirty"; exit 4
+  fi
   say ok "pin ${was:-(new plugin)} → v$now, plugin version ${wasv:-(new)} → $nowv; $checked wrapper(s) checked against their release$dirty"
 }
 
@@ -166,22 +182,66 @@ names() {
   if git -C "$2" rev-parse --git-dir >/dev/null 2>&1; then git -C "$2" grep --untracked -qIiE "$1" -- . ':(exclude)*.md' ':(exclude,glob)**/tests/**' ':(exclude,glob)**/test-*' 2>/dev/null
   else grep -rIiqE --exclude='*.md' --exclude='test-*' --exclude-dir=tests "$1" "$2" 2>/dev/null; fi
 }
+# present <owner/repo>: the name GitHub has for it now, in small letters; nothing when GitHub does not answer
+present() { local g; g=$(_pbm_gh) || return 0; "$g" repo view "$1" --json nameWithOwner --jq .nameWithOwner 2>/dev/null | tr '[:upper:]' '[:lower:]'; }
+# away_in <marketplace> <root>: its plugins whose files are not in this checkout, for a note
+away_in() {
+  python3 -I - "$2/.claude-plugin/marketplace.json" "$2" "$1" 2>/dev/null <<'PY'
+import json, os, sys
+for p in json.load(open(sys.argv[1])).get("plugins", []):
+    s = p.get("source")
+    if not isinstance(s, str) or "://" in s or not os.path.isdir(os.path.join(sys.argv[2], s)):
+        print("away", p.get("name", "?"), sys.argv[3], sys.argv[2], sep="\t")
+PY
+}
 # ships_in <marketplace> <root> <done>: one line for each of its plugins that may ship the binary, `ships|open <TAB> plugin
 # <TAB> marketplace <TAB> dir`. A plugin whose files never have the name of the repository cannot download from it, so it is
 # passed over at once. <done> has the plugins that an earlier checkout answered, as `|name|`.
 ships_in() {
-  local p d r rc
+  local p d r rc src
   marketplace_plugin_names "$2" | while IFS= read -r p; do
     case "$3" in *"|$p|"*) continue ;; esac
-    d=$(resolve_plugin_dir "$2" "$p" 2>/dev/null) || continue
+    if ! d=$(resolve_plugin_dir "$2" "$p" 2>/dev/null); then
+      # its files are elsewhere, or its folder is missing: only the source and the name are known
+      src=$(plugin_source_of "$2" "$p" 2>/dev/null)
+      if printf '%s\n' "$src" | grep -qiE "(^|[^A-Za-z0-9._-])$WANT_RE(\.git)?([^A-Za-z0-9._-]|\$)"; then printf 'ships\t%s\t%s\t%s\n' "$p" "$1" "$2"
+      elif printf '%s\n%s\n' "$src" "$p" | grep -qiE "(^|[^A-Za-z0-9._-])$NAME_RE(\.git)?([^A-Za-z0-9._-]|\$)"; then printf 'open\t%s\t%s\t%s\n' "$p" "$1" "$2"
+      else printf 'away\t%s\t%s\t%s\n' "$p" "$1" "$2"; fi
+      continue
+    fi
     names "(^|[^A-Za-z0-9._-])$NAME_RE(\.git)?([^A-Za-z0-9._-]|\$)" "$d" || continue
     r=$(plugin_binary_repo "$d"); rc=$?
     if [ "$(printf '%s' "$r" | tr '[:upper:]' '[:lower:]')" = "$WANT" ]; then printf 'ships\t%s\t%s\t%s\n' "$p" "$1" "$d"; continue; fi
-    [ "$rc" != 0 ] || continue
+    if [ "$rc" = 0 ]; then
+      # The same name under another owner: a repository that moved keeps its old address, and GitHub knows the present one.
+      [ "$(printf '%s' "${r#*/}" | tr '[:upper:]' '[:lower:]')" = "${WANT#*/}" ] || continue
+      r=$(present "$r"); [ -n "$r" ] && [ "$r" = "$(present "$REPO")" ] && rc=ships || rc=open
+      printf '%s\t%s\t%s\t%s\n' "$rc" "$p" "$1" "$d"; continue
+    fi
     # the download site cannot be read, or stands outside bin/ and hooks/
     names "$_PBM_RELEASE_RE" "$d" || continue
     if names "(^|:-|[^A-Za-z0-9._-])$WANT_RE(\.git)?([^A-Za-z0-9._-]|\$)" "$d"; then printf 'ships\t%s\t%s\t%s\n' "$p" "$1" "$d"
     else printf 'open\t%s\t%s\t%s\n' "$p" "$1" "$d"; fi
+  done
+}
+
+# scan: the rows of every marketplace, from lines `name <TAB> root` that are sorted by name. A function, because bash 3.2
+# cannot read a `case` inside $( ).
+scan() {
+  local DONE="" LAST="" SEEN="" SUM GOT NEW mp root
+  while IFS="$(printf '\t')" read -r mp root; do
+    [ -n "$root" ] || continue
+    [ "$mp" = "$LAST" ] || { DONE=""; SEEN=""; LAST=$mp; }
+    SUM=$(cksum < "$root/.claude-plugin/marketplace.json" 2>/dev/null | tr ' ' '-')
+    case "$SEEN" in *"|$SUM|"*) continue ;; esac
+    if ! names "(^|[^A-Za-z0-9._-])$NAME_RE(\.git)?([^A-Za-z0-9._-]|\$)" "$root"; then
+      case "$SEEN" in *"|away-$SUM|"*) ;; *) SEEN="$SEEN|away-$SUM|"; away_in "$mp" "$root" ;; esac
+      continue
+    fi
+    GOT=$(ships_in "$mp" "$root" "$DONE"); [ -n "$GOT" ] || continue
+    printf '%s\n' "$GOT"
+    NEW=$(printf '%s\n' "$GOT" | awk -F'\t' '$1 == "ships" { printf "|%s|", $2 }')
+    [ -z "$NEW" ] || { DONE="$DONE$NEW"; SEEN="$SEEN|$SUM|"; }
   done
 }
 
@@ -203,22 +263,15 @@ ships)
   done)
   INDEX=$(printf '%s\n%s\n' "$INDEX" "$EXTRA" | grep .)
   [ -n "$INDEX" ] || { echo "plugin-release-check: no marketplace could be read on this computer, so nothing is known about its plugins" >&2; exit 1; }
-  # A marketplace can have a hundred checkouts. Those with the same manifest list the same plugins, so one of them is read.
-  ROWS=$(printf '%s\n' "$INDEX" | while IFS="$(printf '\t')" read -r mp root; do
-    [ -n "$root" ] && printf '%s\t%s\t%s\n' "$mp" "$(cksum < "$root/.claude-plugin/marketplace.json" 2>/dev/null)" "$root"
-  done | awk -F'\t' '!seen[$1 FS $2]++' | sort -s -t "$(printf '\t')" -k1,1 | {
-    DONE=""; LAST=""
-    while IFS="$(printf '\t')" read -r mp _ root; do
-      [ "$mp" = "$LAST" ] || { DONE=""; LAST=$mp; }
-      GOT=$(ships_in "$mp" "$root" "$DONE"); [ -n "$GOT" ] || continue
-      printf '%s\n' "$GOT"
-      DONE="$DONE$(printf '%s\n' "$GOT" | awk -F'\t' '$1 == "ships" { printf "|%s|", $2 }')"
-    done
-  })
+  # A marketplace can have a hundred checkouts. One is passed over when no file in it has the name of the repository, and when
+  # one with the same manifest already had a plugin that ships the binary.
+  ROWS=$(printf '%s\n' "$INDEX" | sort -s -t "$(printf '\t')" -k1,1 | scan)
   # One line for each plugin of each marketplace: any checkout that ships it counts, else any that could not be decided.
   printf '%s\n' "$ROWS" | awk -F'\t' '$1 == "ships" && !seen[$2 FS $3]++ { print $2 "\t" $3 "\t" $4 }' | sort
   printf '%s\n' "$ROWS" | awk -F'\t' -v c="$COPIES/" '$1 == "ships" && index($4, c) == 1 && !seen[$2 FS $3]++ { print "plugin-release-check: only the installed copy of " $2 " (" $3 ") is on this computer; its source checkout was not found, so plugin-update cannot change it here" }' >&2
   OPEN=$(printf '%s\n' "$ROWS" | awk -F'\t' '{ k = $2 FS $3 } $1 == "ships" { s[k] = 1 } $1 == "open" { o[k] = $2 " (" $3 ")" } END { for (k in o) if (!(k in s)) print o[k] }' | sort)
+  AWAY=$(printf '%s\n' "$ROWS" | awk -F'\t' '$1 == "away" && !seen[$2 FS $3]++ { n[$3]++ } END { for (m in n) print n[m] " of " m }' | sort -k3 | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+  [ -z "$AWAY" ] || echo "plugin-release-check: not looked at, because their files are elsewhere or missing, and neither name nor source points to $REPO: $AWAY" >&2
   [ -n "$OPEN" ] || exit 0
   printf '%s\n' "$OPEN" | sed 's/^/plugin-release-check: the repository that this plugin downloads from cannot be read: /' >&2
   exit 3 ;;

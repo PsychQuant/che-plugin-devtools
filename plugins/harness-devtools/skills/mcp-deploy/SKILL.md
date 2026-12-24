@@ -157,7 +157,8 @@ macOS 把權限（完全取用磁碟、行事曆等）連同**簽章身分**一�
 ```bash
 # 與建 release 同一個 repo：從推送的 remote 推導，不讓 gh 自己選（fork 工作流兩者可能不同）
 OWNER_REPO=$(git config --get "remote.$(git config "branch.$(git branch --show-current).remote").url" | sed -E 's#\.git$##; s#^(https?://([^/@]*@)?|ssh://([^/@]*@)?|[^/@:]+@)github\.com[:/]+##')
-[ -n "$BINARY_NAME" ] && [ -n "$OWNER_REPO" ] || { echo "✗ BINARY_NAME 或 owner/repo 是空的（shell 變數不跨 Bash 呼叫：在同一個區塊裡先重新取得 BINARY_NAME）" >&2; exit 1; }
+printf '%s\n' "$OWNER_REPO" | grep -qxE '[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*' || { echo "✗ 從推送的 remote 推不出 github.com 的 owner/repo（還沒有 remote，或用了 ssh host alias）" >&2; exit 1; }
+[ -n "$BINARY_NAME" ] || { echo "✗ BINARY_NAME 是空的（shell 變數不跨 Bash 呼叫：在同一個區塊裡先重新取得）" >&2; exit 1; }
 bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" released --repo "$OWNER_REPO" --asset "$BINARY_NAME" --new mcpb/server/$BINARY_NAME
 echo "exit: $?"
 ```
@@ -689,7 +690,7 @@ bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" install --from mcpb/s
 echo "exit: $?"
 ```
 
-它換上新檔、保留原本的簽章（檔案沒有固定身分而 `DEVELOPER_ID` 有設定時，用那張憑證與先前安裝的識別碼重簽），再與**先前安裝的那一份**比較。印出 `IDENTITY: changed`（exit 3）時，檔案已經裝好，但先前給它的權限都失效了：把印出的三個步驟原樣告訴使用者。exit 1 是沒有裝成功，或沒有比成功，原因在那一行。
+它換上新檔、保留原本的簽章（檔案沒有固定身分而 `DEVELOPER_ID` 有設定時，用那張憑證與先前安裝的識別碼重簽），再與**先前安裝的那一份**比較。印出 `IDENTITY: changed`（exit 3）時，檔案已經裝好，但先前給它的權限都失效了：把印出的三個步驟原樣告訴使用者。印出 `lacks entitlements` 時是另一回事：身分沒變，是重建的檔少了權限宣告，使用者不必重新授權；用專案的 `Entitlements.plist` 重簽再裝一次。exit 1 是沒有裝成功，或沒有比成功，原因在那一行。
 
 **驗證**：
 ```bash
@@ -745,6 +746,7 @@ lipo -info ~/bin/$BINARY_NAME
 ```bash
 # 與建 release 同一個 repo：從推送的 remote 推導，不讓 gh 自己選（fork 工作流兩者可能不同）
 OWNER_REPO=$(git config --get "remote.$(git config "branch.$(git branch --show-current).remote").url" | sed -E 's#\.git$##; s#^(https?://([^/@]*@)?|ssh://([^/@]*@)?|[^/@:]+@)github\.com[:/]+##')
+printf '%s\n' "$OWNER_REPO" | grep -qxE '[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*' || { echo "✗ 從推送的 remote 推不出 github.com 的 owner/repo（還沒有 remote，或用了 ssh host alias）" >&2; exit 1; }
 bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" ships --repo "$OWNER_REPO"
 echo "exit: $?"
 ```
@@ -754,7 +756,8 @@ echo "exit: $?"
 - **沒有印出任何一行，而且結束碼是 0**：沒有現有的 plugin，走下面的 Step B。
 - **結束碼 3**：stderr 點名的 plugin 判定不出來，它們可能也帶這個 binary。告訴使用者名字並問他。名字與這個專案相同或相近的，當成**已經有 plugin**，不要走 Step B：Step B 會用範本蓋掉它的檔案。
 - stderr 寫 `only the installed copy` 的 plugin：它存在，但這台電腦沒有它的原始碼 checkout，`plugin-update` 改不到它。告訴使用者，請他說明原始碼在哪裡；不要當成沒有 plugin。
-- **結束碼 1，或指令逾時**：不知道有沒有 plugin，不等於沒有。停下來告訴使用者原因。
+- stderr 的 `not looked at` 那一行（每個 marketplace 幾個）：那些 plugin 的檔案不在這台電腦上，名字與來源也都沒指向這個 repo。寫進完成報告，不必問。
+- **結束碼 1 或 2，或指令逾時**：不知道有沒有 plugin，不等於沒有。停下來告訴使用者原因。
 - 使用者明說這次不要動 plugin 時照他的意思，並在完成報告寫明 plugin 仍指向舊版。
 
 做完 Step A（有找到 plugin）就跳到 Phase 5。

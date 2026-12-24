@@ -364,8 +364,14 @@ binary 對應的獨立 repo（如 `PsychQuant/che-word-mcp`）才是使用者主
 
 ### Step 7: Commit & Push
 
+`{marketplace-root}` 與 `{plugin-name}` 的代入規則同 Step 7.5（這是新的 shell，Step 1 的變數不在了）。
+
 ```bash
-cd "$MARKETPLACE_ROOT"
+MARKETPLACE_ROOT='{marketplace-root}'
+case "$MARKETPLACE_ROOT" in ''|*'{'*|*'}'*) echo "✗ Step 7: MARKETPLACE_ROOT 未代入 — 沒有 commit" >&2; exit 1 ;; esac
+[ "$(git -C "$MARKETPLACE_ROOT" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$MARKETPLACE_ROOT" 2>/dev/null && pwd -P)" ] \
+  || { echo "✗ Step 7: $MARKETPLACE_ROOT 不是 git repo 的根目錄 — 沒有 commit" >&2; exit 1; }
+cd "$MARKETPLACE_ROOT" || exit 1
 git add "plugins/{plugin-name}" ".claude-plugin/marketplace.json"
 git commit -m "release: {plugin-name} v{new_version} — {簡述變更}"
 # #108: a changed binary pin goes out only with a raised plugin version, and only to a release that exists.
@@ -379,7 +385,7 @@ DEFAULT=$(git ls-remote --symref origin HEAD | awk '/^ref:/{sub("refs/heads/",""
 git fetch -q origin "$DEFAULT" && bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" publish --plugin-dir "plugins/{plugin-name}" --base "origin/$DEFAULT" && git push origin "$DEFAULT"
 ```
 
-`PUBLISH: refused`（exit 3）或 `unknown`（exit 1）時沒有 push：照那一行修好（它會寫出要升到哪一個號碼，或缺哪一個 release 檔），commit（或 amend）之後重跑：檢查看的是要推出去的 commit，只改工作目錄不算。原因是「repository … cannot be read」時，看 wrapper 確認它從哪個 repo 下載，加 `--repo owner/repo` 重跑；不要猜。ok 那一行寫著 `NOT CHECKED` 時，自己確認 release 存在而且有那個檔，才 push。
+`PUBLISH: refused`（exit 3）`unknown`（exit 1）或 `unchecked`（exit 4）時沒有 push：照那一行修好（它會寫出要升到哪一個號碼，或缺哪一個 release 檔），commit（或 amend）之後重跑：檢查看的是要推出去的 commit，只改工作目錄不算。原因是「repository … cannot be read」時，看 wrapper 確認它從哪個 repo 下載，加 `--repo owner/repo` 重跑；不要猜。`unchecked`（exit 4）時也沒有 push：看 wrapper 的 pin 指向哪一版，用 `gh release view` 確認那個 release 存在而且有那個檔，再加 `--release-checked` 重跑。沒看過就不要加。
 
 ### Step 7.5: 版號 tag（#42）
 

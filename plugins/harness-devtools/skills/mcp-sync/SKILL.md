@@ -241,7 +241,7 @@ bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" install --from mcpb/s
 > **重要**：`lipo -create` 和 `cp` 都會破壞 macOS code signature。
 > 未簽名的 binary 會被 macOS runtime enforcement 以 SIGKILL (exit 137) 終止。
 > lipo 之後要重新簽名。裝進 `~/bin` 一律用上面的 `signing-identity.sh install`：它保留原本的簽章，或用 `DEVELOPER_ID` 以先前的識別碼重簽，再與先前安裝的那一份比較（#107）。
-> 它印出 `IDENTITY: changed`（exit 3）時，先前給過的權限已經失效，把印出的步驟原樣告訴使用者。exit 1 是沒有裝成功，或沒有比成功。
+> 它印出 `IDENTITY: changed`（exit 3）時，先前給過的權限已經失效，把印出的步驟原樣告訴使用者。印出 `lacks entitlements` 時是另一回事：身分沒變，是重建的檔少了權限宣告，使用者不必重新授權；用專案的 `Entitlements.plist` 重簽再裝一次。exit 1 是沒有裝成功，或沒有比成功。
 
 ---
 

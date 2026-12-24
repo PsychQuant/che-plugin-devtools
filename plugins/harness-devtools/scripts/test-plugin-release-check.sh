@@ -60,7 +60,8 @@ if [ -d "$UP" ]; then state 1.4.0 2.1.0; run publish --plugin-dir "$UP" --base p
 
 echo "== a pin that cannot be read, or that is gone"
 state; printf '{ "name": "tool", "version": "1.5.0" }\n' > "$P/.claude-plugin/plugin.json"; commit unreadable
-run publish --plugin-dir "$P" --base published;  want "the pin cannot be read, its files changed, the version rose: ok, and what was not checked is said" 0 "NOT CHECKED"
+run publish --plugin-dir "$P" --base published;  want "the pin cannot be read, its files changed, the version rose: not a pass" 4 "PUBLISH: unchecked"
+run publish --plugin-dir "$P" --base published --release-checked; want "…until somebody looked at the release" 0 "PUBLISH: ok"
 printf '{ "name": "tool", "version": "1.4.0" }\n' > "$P/.claude-plugin/plugin.json"; commit unreadable
 run publish --plugin-dir "$P" --base published;  want "…and with the same version: refused" 3 "the pin cannot be read, and the plugin version did not rise"
 echo note > "$P/README.md"; commit note
@@ -79,6 +80,17 @@ run publish --plugin-dir "$P" --base broken;     want "the published manifest ca
 state; G mv plugins/tool/.claude-plugin/plugin.json plugins/tool/plugin.json
 sed -i '' 's/"binary_version": "2.0.0"/"binary_version": "2.1.0"/' "$P/plugin.json"; commit moved
 run publish --plugin-dir "$P" --base published;  want "the manifest moved: the published one is still found" 3 "(published 1.4.0"
+
+state; G mv plugins/tool plugins/renamed; sed -i '' 's/"binary_version": "2.0.0"/"binary_version": "2.1.0"/' "$T/mp/plugins/renamed/.claude-plugin/plugin.json"; commit renamed
+run publish --plugin-dir "$T/mp/plugins/renamed" --base published; want "the folder has a new name: the published plugin is still found" 3 "(published 1.4.0"
+git init -q -b main "$T/subm"; mkdir "$T/subm/x"; cp "$T/mp/plugins/renamed/bin/tool-wrapper.sh" "$T/subm/"; git -C "$T/subm" add -A; git -C "$T/subm" -c user.name=t -c user.email=t@example.invalid commit -qm a
+state; G rm -rq plugins/tool/bin; rm -rf "$P/bin"; G -c protocol.file.allow=always submodule --quiet add "$T/subm" plugins/tool/bin
+printf '{ "name": "tool", "version": "1.4.0" }\n' > "$P/.claude-plugin/plugin.json"; commit sub; G branch -f sub
+echo '# next' >> "$P/bin/tool-wrapper.sh"; git -C "$P/bin" -c user.name=t -c user.email=t@example.invalid commit -qam b; commit next
+run publish --plugin-dir "$P" --base sub;        want "the wrapper stands in a submodule that moved: the version has to rise" 3 "did not rise"
+G reset -q --hard published; rm -rf "$P/bin" "$T/mp/.git/modules"; G checkout -q -- .
+SUM=$(cksum < "$T/mp/.git/index"); touch "$P/bin/tool-wrapper.sh"; run publish --plugin-dir "$P" --base published
+[ "$SUM" = "$(cksum < "$T/mp/.git/index")" ] && ok "the index of the user is not written" || bad "the index changed"
 
 echo "== two wrappers with pins of their own"
 state; sed 's/"binary_version"/"binaryVersion"/; s/ToolMCP/Second/' "$P/bin/tool-wrapper.sh" > "$P/bin/second-wrapper.sh"
@@ -119,6 +131,7 @@ O() { git -C "$T/one" -c user.name=t -c user.email=t@example.invalid "$@"; }
 git init -q -b main "$T/one"; O add -A; O commit -qm base
 sed -i '' 's/"binary_version": "2.0.0"/"binary_version": "2.1.0"/' "$T/one/.claude-plugin/plugin.json"; O commit -qam pin
 run publish --plugin-dir "$T/one" --base HEAD~1; want "the pin rose and the version did not: refused" 3 "to 1.4.1 or higher"
+[ "$(printf '%s\n' "$OUT" | grep -c .)" = 1 ] && ok "…with one line and nothing else" || bad "more than the answer" "$OUT"
 
 # spec-example: plugin-version-with-binary-pin / the next version
 echo "== next"
@@ -135,7 +148,16 @@ run ships --repo o/tool;   want "the plugin that downloads from the repository" 
 [ "$(printf '%s\n' "$OUT" | grep -c .)" = 1 ] && ok "…once, and no other plugin" || bad "more than one line" "$OUT"
 run ships --repo O/Tool;   want "GitHub does not tell names apart by case" 0 "fx-mp"
 run ships --repo o/other;  if [ "$RC" = 0 ] && [ -z "$OUT" ]; then ok "no plugin ships it: exit 0 and no line"; else bad "no plugin ships it (exit $RC)" "$OUT"; fi
+# spec-example: plugin-version-with-binary-pin / the repository has another owner now
+sed -i '' 's/^case "\$3"/[ "$1 $2" != "repo view" ] || { case "$3" in o\/tool|old\/tool) echo o\/tool; exit 0 ;; *) exit 1 ;; esac; }\n&/' "$T/gh"
+run ships --repo old/tool; want "the repository moved to another owner: listed" 0 "$(printf 'tool\tfx-mp\t')"
+run ships --repo x/tool;   want "another owner that GitHub does not know: named, not left out" 3 "tool (fx-mp)"
 git clone -q "$T/mp" "$T/mp2"
+for old in mp mp2; do   # whichever of the two is found first
+  mv "$T/$old/plugins/tool/bin/tool-wrapper.sh" "$T/aside"
+  run ships --repo o/tool; want "a checkout with the same manifest lacks the wrapper ($old): the other one counts" 0 "$(printf 'tool\tfx-mp\t')"
+  mv "$T/aside" "$T/$old/plugins/tool/bin/tool-wrapper.sh"
+done
 run ships --repo o/tool;   [ "$RC" = 0 ] && [ "$(printf '%s\n' "$OUT" | grep -c 'tool')" = 1 ] && ok "two checkouts of one marketplace: the plugin is named once" || bad "two checkouts (exit $RC)" "$OUT"
 rm -rf "$T/mp2"
 # spec-example: plugin-version-with-binary-pin / the download site cannot be read
@@ -146,6 +168,12 @@ run ships --repo x/tool;   want "…the same name of another owner: not listed, 
 printf '%s\n' "$OUT" | grep -q "$(printf '^tool\t')" && bad "listed for another repository" "$OUT" || ok "…and no line on stdout"
 mkdir "$P/lib"; mv "$P/bin/tool-wrapper.sh" "$P/lib/ensure.sh"
 run ships --repo o/tool;   want "the download stands in lib/: listed" 0 "$(printf 'tool\tfx-mp\t')"
+# spec-example: plugin-version-with-binary-pin / a plugin that is not in the marketplace's folder
+mkdir -p "$T/ext/.claude-plugin"; printf '{"name":"ext-mp","plugins":[{"name":"far","source":{"source":"github","repo":"o/far-tool"}},{"name":"gone","source":"./plugins/gone"}]}\n' > "$T/ext/.claude-plugin/marketplace.json"
+run ships --repo o/far-tool; want "a plugin whose source is the repository itself: listed" 0 "$(printf 'far\text-mp\t')"
+run ships --repo o/gone;   want "a plugin of that name whose folder is missing: named" 3 "gone (ext-mp)"
+run ships --repo o/other;  want "plugins elsewhere were not looked at, and that is said" 0 "not looked at"
+rm -rf "$T/ext"
 MARKETPLACE_SEARCH_ROOT="$T/none" run ships --repo o/tool; want "no marketplace could be read: unknown, not none" 1 "no marketplace"
 # spec-example: plugin-version-with-binary-pin / only an installed copy is here
 mkdir -p "$HOME/.claude/plugins/marketplaces"; G reset -q --hard published; G clean -qfd; cp -R "$T/mp" "$HOME/.claude/plugins/marketplaces/fx-mp"

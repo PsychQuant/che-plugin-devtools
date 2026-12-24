@@ -37,7 +37,7 @@ tmpdir() { TMP=$(mktemp -d "${TMPDIR:-/tmp}/signing-identity.XXXXXX") || unknown
 #   unsigned  a whole program or a script without a signature
 #   unknown   anything else. codesign says "not signed at all" of a damaged file and of a web page too, so that text alone is no answer.
 identity() {
-  local out rc load
+  local out rc load archs a some=unsigned
   KIND=unknown; REQ=""; WHY=""
   [ -r "$1" ] || { WHY="it cannot be read"; return 0; }
   [ -s "$1" ] || { WHY="it is empty"; return 0; }
@@ -50,13 +50,24 @@ identity() {
   fi
   case "$out" in *"code object is not signed at all"*) ;; *) WHY="codesign exited $rc: $(printf '%s\n' "$out" | head -1)"; return 0 ;; esac
   if [ "$(head -c 2 "$1")" = '#!' ]; then KIND=unsigned; return 0; fi
-  load=$(otool -l "$1" 2>&1) || { WHY="it is damaged, or not a program: $(printf '%s\n' "$load" | head -1)"; return 0; }
-  case "$load" in
-    *LC_CODE_SIGNATURE*) WHY="it has a signature that cannot be read: the file is damaged" ;;
-    *malformed*|*truncated*|*"not an object file"*) WHY="it is damaged, or not a program" ;;
-    *"Load command"*) KIND=unsigned ;;
-    *) WHY="it is not a program" ;;
-  esac
+  # codesign says that of a universal file too when only some of its architectures are signed, as the linker leaves them
+  # (arm64 signed, x86_64 not). So each one is asked.
+  archs=$(lipo -archs "$1" 2>/dev/null) || { WHY="it is damaged, or not a program"; return 0; }
+  for a in $archs; do
+    if out=$("$CS" -d -r- -a "$a" "$1" 2>&1); then
+      case "$(printf '%s\n' "$out" | sed -n 's/^# *//; s/^designated => //p' | head -1)" in
+        cdhash*) some=adhoc; continue ;; *) WHY="its architectures are signed differently"; return 0 ;;
+      esac
+    fi
+    load=$(otool -arch "$a" -l "$1" 2>&1) || { WHY="it is damaged, or not a program"; return 0; }
+    case "$load" in
+      *LC_CODE_SIGNATURE*) WHY="it has a signature that cannot be read: the file is damaged"; return 0 ;;
+      *malformed*|*truncated*|*"not an object file"*) WHY="it is damaged, or not a program"; return 0 ;;
+      *"Load command"*) ;;
+      *) WHY="it is not a program"; return 0 ;;
+    esac
+  done
+  KIND=$some
 }
 
 steps() {
@@ -69,13 +80,51 @@ Every user who granted a permission to the old file has to do this once, for eac
 TXT
 }
 
-# The entitlements of a file, one per line. get-task-allow marks a debug build and gives no permission.
-entitlements() { "$CS" -d --entitlements - --xml "$1" 2>/dev/null | plutil -convert xml1 -o - - 2>/dev/null | sed -n 's/^	<key>\(.*\)<\/key>$/\1/p' | grep -v 'get-task-allow$'; }
+# ent lost <old> <new>          the entitlements of the old file that the new one lacks, or has with less in them, in any
+#                               architecture that both have; one per line
+# ent keep <old> <new> <plist>  exit 0 and a plist when the new file has no entitlement at all and the old one has some
+# Exit 2: something could not be read. get-task-allow marks a debug build and gives no permission, so it never counts.
+ent() { /usr/bin/python3 -I - "$CS" "$@" <<'PY'
+import plistlib, subprocess, sys
+cs, mode, old, new = sys.argv[1:5]
+def run(*a):
+    p = subprocess.run(a, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode: raise OSError(p.stderr.decode(errors="replace")[:200])
+    return p.stdout
+def read(f):
+    try: archs = run("lipo", "-archs", f).decode().split()
+    except OSError: archs = [None]                      # a signed script has no architectures
+    r = {}
+    for a in archs:
+        out = run(cs, "-d", *(["-a", a] if a else []), "--entitlements", "-", "--xml", f).strip(b"\0\n ")
+        r[a] = {k: v for k, v in (plistlib.loads(out) if out else {}).items() if not k.endswith("get-task-allow")}
+    return r
+def less(was, now):
+    if isinstance(was, bool): return was and now is not True
+    if isinstance(was, list) and isinstance(now, list): return any(x not in now for x in was)
+    return was != now
+try:
+    o, n = read(old), read(new)
+    if mode == "lost":
+        print("\n".join(sorted({k for a in o if a in n for k, v in o[a].items() if less(v, n[a].get(k, False if v is False else None))})))
+    else:
+        have = [e for e in o.values() if e]
+        if any(n.values()) or not have: sys.exit(1)
+        with open(sys.argv[5], "wb") as f: plistlib.dump(have[0], f)
+except SystemExit: raise
+except Exception as e:
+    print(e, file=sys.stderr); sys.exit(2)
+PY
+}
 
 compare() { # <old> <new>
   local old err rc lost
   [ -x "$CS" ] || unknown "codesign was not found ($CS)"
   [ -f "$2" ] || unknown "no such file: $2"
+  if [ ! -e "$1" ]; then   # absent, or behind a folder that cannot be entered: only the first is an answer
+    err=$(LC_ALL=C ls -d "$1" 2>&1)
+    case "$err" in *"No such file or directory"*) ;; *) unknown "the earlier file cannot be reached: $err" ;; esac
+  fi
   if [ ! -e "$1" ]; then say no-earlier "there is no earlier file to compare with"; return 4; fi
   [ -f "$1" ] || unknown "not a file: $1"
   identity "$1"; old=$REQ
@@ -92,9 +141,10 @@ compare() { # <old> <new>
   # Every slice of a universal file is asked. codesign answers 3 when the file does not satisfy the requirement.
   err=$("$CS" --verify --all-architectures -R="$old" "$2" 2>&1); rc=$?
   case "$rc" in
-    0) lost=$(entitlements "$1" | grep -vxF -f <(entitlements "$2"; echo "-") | tr '\n' ' ')
+    0) lost=$(ent lost "$1" "$2" 2>&1) || unknown "the identity is the same, but the entitlements could not be compared: $lost"
+       lost=$(printf '%s' "$lost" | tr '\n' ' ')
        if [ -n "$lost" ]; then
-         say changed "the identity is the same, but the new file lacks entitlements of the earlier one: $lost"
+         say changed "the identity is the same, but the new file lacks entitlements of the earlier one, or has less in them: $lost"
          echo "macOS can refuse a permission whose entitlement is missing. Sign the new file with --entitlements <the project's Entitlements.plist>; the users have nothing to do."
          return 3
        fi
@@ -165,8 +215,10 @@ install)
       # Under the hardened runtime a missing entitlement is a refused permission. A plain local build has none: it gets those
       # of the file installed before.
       KEEP=--preserve-metadata=entitlements
-      if [ "$HAD" = yes ] && [ -z "$(entitlements "$STAGED")" ] && [ -n "$(entitlements "$TMP/earlier")" ]; then
-        "$CS" -d --entitlements - --xml "$TMP/earlier" > "$TMP/entitlements.plist" 2>/dev/null && KEEP="--entitlements=$TMP/entitlements.plist"
+      # What the staged file has can only be read once it has a signature; an unsigned one has none.
+      if [ "$HAD" = yes ]; then
+        "$CS" --verify "$STAGED" 2>/dev/null || "$CS" --force --sign - "$STAGED" 2>/dev/null
+        if ent keep "$TMP/earlier" "$STAGED" "$TMP/entitlements.plist" 2>/dev/null; then KEEP="--entitlements=$TMP/entitlements.plist"; fi
       fi
       "$CS" --force --options runtime "$KEEP" --identifier "$ID" --sign "$DEVELOPER_ID" "$STAGED" 2>"$TMP/err" \
         || unknown "nothing was installed: signing with DEVELOPER_ID failed: $(head -1 "$TMP/err")"
