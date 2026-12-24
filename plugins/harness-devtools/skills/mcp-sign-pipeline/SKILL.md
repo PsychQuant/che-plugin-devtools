@@ -118,6 +118,15 @@ cp "$SKILL_DIR/templates/sign-and-notarize.sh" "$TARGET/scripts/sign-and-notariz
 chmod +x "$TARGET/scripts/sign-and-notarize.sh"
 ```
 
+**Set the fixed signing identifier (#107).** For a project that already has a signed release, it is the identifier of that release, so the permissions users gave keep working; read it from the released file. For a first signed release, use the target name.
+
+```bash
+SIGNING_IDENTIFIER='<identifier>'   # codesign -dv <released binary> 2>&1 | sed -n 's/^Identifier=//p' — or the target name
+case "$SIGNING_IDENTIFIER" in ''|*[!A-Za-z0-9.-]*) echo "✗ not an identifier: '$SIGNING_IDENTIFIER'" >&2; exit 1 ;; esac
+sed -i '' "s/{{SIGNING_IDENTIFIER}}/$SIGNING_IDENTIFIER/" "$TARGET/scripts/sign-and-notarize.sh"
+grep -n '^DEFAULT_IDENTIFIER=' "$TARGET/scripts/sign-and-notarize.sh"
+```
+
 #### Step 3.3: Modify build script (build-mcpb.sh / build-cli.sh)
 
 Insert `[3.5/N]` sign step after the universal binary creation, before `mcpb pack` (or equivalent final step).
@@ -156,9 +165,17 @@ install: release
 	rm -f ~/bin/$(BINARY_NAME)
 	cp .build/release/$(BINARY_NAME) ~/bin/$(BINARY_NAME)
 	chmod +x ~/bin/$(BINARY_NAME)
-	codesign --force --sign - ~/bin/$(BINARY_NAME)
-	@echo "Installed: ~/bin/$(BINARY_NAME) (ad-hoc signed — dev only)"
+	@if [ -n "$$DEVELOPER_ID" ]; then \
+		codesign --force --options runtime --identifier "$(SIGNING_IDENTIFIER)" --sign "$$DEVELOPER_ID" ~/bin/$(BINARY_NAME) \
+		&& echo "Installed: ~/bin/$(BINARY_NAME) (same identity as the release: permissions stay)"; \
+	else \
+		codesign --force --identifier "$(SIGNING_IDENTIFIER)" --sign - ~/bin/$(BINARY_NAME) \
+		&& echo "Installed: ~/bin/$(BINARY_NAME) (ad-hoc, dev only). Permissions given to the earlier file stop working:" \
+		&& echo "  remove its entry with − in System Settings, Privacy & Security, add the file again, restart the server."; \
+	fi
 ```
+
+Define `SIGNING_IDENTIFIER := {{SIGNING_IDENTIFIER}}` next to `BINARY_NAME`, with the same value as in `sign-and-notarize.sh` (#107).
 
 If `install:` target doesn't exist, create it. If exists, only add `rm -f` line at the start of recipe.
 
@@ -168,6 +185,7 @@ Append to README.md, ideally under "Release Process (for maintainers)" section. 
 
 Template at `templates/README-signing-section.md`. Substitutions:
 - `{{TARGET_NAME}}` → e.g. `CheICalMCP`
+- `{{SIGNING_IDENTIFIER}}` → the one fixed signing identifier (Step 3.2)
 - `{{NOTARY_PROFILE_DEFAULT}}` → e.g. `che-ical-mcp` (suggested name based on target lowercase)
 
 #### Step 3.6: CHANGELOG entry
@@ -237,7 +255,7 @@ so the human verification step has a tracking issue.
 ## Templates (in templates/)
 
 - `Entitlements.plist` — empty `<dict/>` plist
-- `sign-and-notarize.sh` — full script (verbatim from che-ical-mcp PR #44 c2d0db5; env-var driven, no hardcoded identity)
+- `sign-and-notarize.sh` — full script (from che-ical-mcp PR #44 c2d0db5; env-var driven, no hardcoded identity; the signing identifier is a `{{SIGNING_IDENTIFIER}}` placeholder, #107)
 - `build-script-step-3.5.sh` — bash snippet to insert into build-mcpb.sh / build-cli.sh
 - `Makefile-release-signed.snippet` — Make target snippet
 - `README-signing-section.md` — README subsection with `{{TARGET_NAME}}` placeholders

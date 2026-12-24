@@ -4,7 +4,7 @@ description: |
   檢查並修復 MCP binary 的三處一致性：.build（編譯產物）→ mcpb/server（打包用）→ ~/bin（實際執行的那份）。可用 --check-only 只檢查不修改，必要時重新打包 .mcpb。
   與鄰近 skill 的分工：deploy 之後出現「明明改了卻沒生效」，多半就是這三處不同步——本 skill 專治此症。純粹裝不起來則先用 mcp-diagnose。
 argument-hint: [--check-only]
-allowed-tools: Read, Bash(swift:*), Bash(lipo:*), Bash(file:*), Bash(shasum:*), Bash(cp:*), Bash(rm:*), Bash(ls:*), Bash(chmod:*), Bash(mkdir:*), Bash(grep:*), Bash(cat:*), Bash(zip:*), Bash(unzip:*), Bash(codesign:*), Grep, Glob, AskUserQuestion
+allowed-tools: Read, Bash(swift:*), Bash(bash:*), Bash(lipo:*), Bash(file:*), Bash(shasum:*), Bash(cp:*), Bash(rm:*), Bash(ls:*), Bash(chmod:*), Bash(mkdir:*), Bash(grep:*), Bash(cat:*), Bash(zip:*), Bash(unzip:*), Bash(codesign:*), Grep, Glob, AskUserQuestion
 disable-model-invocation: true
 ---
 
@@ -205,17 +205,13 @@ lipo -create \
 codesign --force --sign - mcpb/server/$BINARY_NAME
 
 # 複製到 ~/bin
-cp mcpb/server/$BINARY_NAME ~/bin/$BINARY_NAME
-chmod +x ~/bin/$BINARY_NAME
-codesign --force --sign - ~/bin/$BINARY_NAME
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" install --from mcpb/server/$BINARY_NAME --to ~/bin/$BINARY_NAME
 ```
 
 ### 選項 2: mcpb/server → ~/bin
 
 ```bash
-cp mcpb/server/$BINARY_NAME ~/bin/$BINARY_NAME
-chmod +x ~/bin/$BINARY_NAME
-codesign --force --sign - ~/bin/$BINARY_NAME
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" install --from mcpb/server/$BINARY_NAME --to ~/bin/$BINARY_NAME
 ```
 
 ### 選項 3: 完整重編譯
@@ -238,14 +234,13 @@ lipo -create \
 codesign --force --sign - mcpb/server/$BINARY_NAME
 
 # 複製到 ~/bin
-cp mcpb/server/$BINARY_NAME ~/bin/$BINARY_NAME
-chmod +x ~/bin/$BINARY_NAME
-codesign --force --sign - ~/bin/$BINARY_NAME
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" install --from mcpb/server/$BINARY_NAME --to ~/bin/$BINARY_NAME
 ```
 
 > **重要**：`lipo -create` 和 `cp` 都會破壞 macOS code signature。
 > 未簽名的 binary 會被 macOS runtime enforcement 以 SIGKILL (exit 137) 終止。
-> 每次 lipo/cp 後必須執行 `codesign --force --sign -` 重新 ad-hoc 簽名。
+> lipo 之後要重新簽名。裝進 `~/bin` 一律用上面的 `signing-identity.sh install`：它保留原本的簽章，或用 `DEVELOPER_ID` 以先前的識別碼重簽，再與先前安裝的那一份比較（#107）。
+> 它印出 `IDENTITY: changed`（exit 3）時，先前給過的權限已經失效，把印出的步驟原樣告訴使用者。exit 1 是沒有裝成功，或沒有比成功。
 
 ---
 

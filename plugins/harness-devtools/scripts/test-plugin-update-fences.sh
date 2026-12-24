@@ -298,26 +298,26 @@ rm -f "$T/bin/.che-keychain.version"
 run_both_ctx "kc: no sidecar → UNVERIFIED (never ✅)" 'if [ -z "$ROWS" ]' kc "UNVERIFIED — 0/1 verified; no sidecar: che-keychain"
 run_both_ctx "pure: Phase 5 Step 1.5 says n/a for a non-binary plugin" 'if [ -z "$ROWS" ]' pure "Phase 5 Step 1.5: n/a"
 echo
-echo "#22 R2 — Case E bump fence (the only code that writes the pin): key preserved, version untouched / bumped / refused when it would go DOWN"
+echo "#22 R2 — Case E bump fence (the only code that writes the pin): key preserved, the plugin version always rises with the pin (#108)"
 prep01 kc
-f=$(prep "ALSO_VERSION='no'" kc); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='9.9.9'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" kc); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='9.9.9'/" "$f"
 OUT=$(cd "$T" && zsh -c "$(cat "$f")" 2>&1)
-assert_contains "bump (pin only): prints old → new under the file's own key" "binaryVersion: 0.2.0 → 9.9.9 in plugins/kc/.claude-plugin/plugin.json; version: 0.3.0 (unchanged)" "$OUT"
-assert_contains "bump (pin only): single-line literal replacement, the one-line manifest stays one line" "1" "$(wc -l < "$T/dev/fx-mp/plugins/kc/.claude-plugin/plugin.json" | tr -d ' ')"
-assert_contains "bump (pin only): plugin.json keeps binaryVersion (not renamed) and version 0.3.0" '"version": "0.3.0"' "$(cat "$T/dev/fx-mp/plugins/kc/.claude-plugin/plugin.json")"
-assert_contains "bump (pin only): binaryVersion is 9.9.9 on disk" '"binaryVersion": "9.9.9"' "$(cat "$T/dev/fx-mp/plugins/kc/.claude-plugin/plugin.json")"
+assert_contains "bump: prints old → new under the file's own key, and the plugin version one patch step up" "binaryVersion: 0.2.0 → 9.9.9 in plugins/kc/.claude-plugin/plugin.json; version: 0.3.0 → 0.3.1" "$OUT"
+assert_contains "bump: single-line literal replacement, the one-line manifest stays one line" "1" "$(wc -l < "$T/dev/fx-mp/plugins/kc/.claude-plugin/plugin.json" | tr -d ' ')"
+assert_contains "bump: the plugin version is 0.3.1 on disk" '"version": "0.3.1"' "$(cat "$T/dev/fx-mp/plugins/kc/.claude-plugin/plugin.json")"
+assert_contains "bump: binaryVersion is 9.9.9 on disk" '"binaryVersion": "9.9.9"' "$(cat "$T/dev/fx-mp/plugins/kc/.claude-plugin/plugin.json")"
 prep01 kc
 run_both "after the bump, Step 2 sees release_ahead=no and falls to Case C (dirty tree)" 'BINARY_UNKNOWN_WHY' kc "release_ahead=no"
 ( cd "$T/dev/fx-mp" && git checkout -q -- plugins/kc/.claude-plugin/plugin.json )
 prep01 kc
-f=$(prep "ALSO_VERSION='no'" kc); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='0.2.5'/; s/^ALSO_VERSION='no'/ALSO_VERSION='yes'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" kc); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='0.2.5'/" "$f"
 OUT=$(cd "$T" && zsh -c "$(cat "$f")" 2>&1)
-assert_contains "bump together that would LOWER plugin version 0.3.0 → 0.2.5 is refused" "降版" "$OUT"
-assert_contains "…and the manifest is untouched" '"binaryVersion": "0.2.0"' "$(cat "$T/dev/fx-mp/plugins/kc/.claude-plugin/plugin.json")"
+assert_contains "a pin below the plugin version (0.2.5 < 0.3.0) never lowers the version: it still goes one patch step up" "binaryVersion: 0.2.0 → 0.2.5 in plugins/kc/.claude-plugin/plugin.json; version: 0.3.0 → 0.3.1" "$OUT"
+( cd "$T/dev/fx-mp" && git checkout -q -- plugins/kc/.claude-plugin/plugin.json )
 prep01 kc
-f=$(prep "ALSO_VERSION='no'" kc); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='9.9.9'/; s/^ALSO_VERSION='no'/ALSO_VERSION='yes'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" kc); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='9.9.9'/" "$f"
 OUT=$(cd "$T" && bash "$f" 2>&1)
-assert_contains "bump together upward writes both fields" "binaryVersion: 0.2.0 → 9.9.9 in plugins/kc/.claude-plugin/plugin.json; version: 9.9.9" "$OUT"
+assert_contains "the same bump under bash writes both fields" "binaryVersion: 0.2.0 → 9.9.9 in plugins/kc/.claude-plugin/plugin.json; version: 0.3.0 → 0.3.1" "$OUT"
 ( cd "$T/dev/fx-mp" && git checkout -q -- plugins/kc/.claude-plugin/plugin.json )
 echo
 echo "#22 R12 — unattended never bumps a pin: AUDIT line + shell-signal case; the bump fence refuses under unattended"
@@ -325,7 +325,7 @@ export IDD_ALL_UNATTENDED=1; prep01 kc
 run_both "unattended + dedicated pin key: Step 2 prints the not-bumped AUDIT (a pin bump needs a human)" 'BINARY_UNKNOWN_WHY' kc "AUDIT: Phase 0.3 pin v0.2.0 (binaryVersion) behind latest release v9.9.9 of PsychQuant/che-keychain — not bumped under unattended"
 run_both "unattended + dedicated pin key: …continues as the shell-signal case, never Case E" 'BINARY_UNKNOWN_WHY' kc "→ Phase 0.3 sync intent: Case C"
 prep01 kc
-f=$(prep "ALSO_VERSION='no'" kc); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='9.9.9'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" kc); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='9.9.9'/" "$f"
 OUT=$(cd "$T" && zsh -c "$(cat "$f")" 2>&1); RC=$?
 assert_contains "unattended: the bump fence itself refuses (exit 75, AUDIT)" "AUDIT: Phase 0.3 Case E bump fence refused under unattended" "$OUT"
 assert_contains "unattended: …exit 75" "75" "$RC"
@@ -333,7 +333,7 @@ assert_contains "unattended: …manifest untouched" '"binaryVersion": "0.2.0"' "
 unset IDD_ALL_UNATTENDED
 ( cd "$T/dev/fx-mp" && git push -q origin HEAD:master 2>/dev/null )
 prep01 kc
-f=$(prep "ALSO_VERSION='no'" kc); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='9.9.9'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" kc); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='9.9.9'/" "$f"
 OUT=$(cd "$T" && zsh -c "$(cat "$f")" 2>&1)
 assert_contains "attended bump fence (the human path): pin rewritten, nothing committed by the fence" "binaryVersion: 0.2.0 → 9.9.9" "$OUT"
 ( cd "$T/dev/fx-mp" && git add -A plugins/kc && git -c user.name=t -c user.email=t@t commit -qm "chore(kc): bump binary pin to v9.9.9 (binaryVersion)" && git push -q origin HEAD:master 2>/dev/null )   # Phase 0.5's job, done by the harness
@@ -396,7 +396,7 @@ echo "#22 R9 — a wrapper that downloads from two repos (primary || fallback): 
 cp "$T/dev/fx-mp/plugins/two/bin/bot-wrapper.sh" "$T/bot.bak"
 printf 'FB_REPO="Other/fallback"\ncurl -L https://github.com/$FB_REPO/releases/download/v$DESIRED_VERSION/$BINARY_NAME\n' >> "$T/dev/fx-mp/plugins/two/bin/bot-wrapper.sh"
 prep01 two
-f=$(prep "ALSO_VERSION='no'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
 assert_contains "two + fallback repo in one wrapper: the bump fence refuses (multi-repo inside a file)" "下載點指向多個 repo 或 repo 判不出" "$(cd "$T" && bash "$f" 2>&1)"
 assert_contains "two + fallback repo: …the wrapper is untouched" 'DESIRED_VERSION="1.0.0"' "$(cat "$T/dev/fx-mp/plugins/two/bin/bot-wrapper.sh")"
 cp "$T/bot.bak" "$T/dev/fx-mp/plugins/two/bin/bot-wrapper.sh"; rm -f "$T/bot.bak"
@@ -405,16 +405,16 @@ echo
 echo "#22 R4 — Case E on a plugin whose two wrappers share one literal pin: every source is rewritten, the asset is pre-checked, half-bumps cannot be committed"
 two_stub 2.0.0 "AllMCP"   # v2.0.0 released WITHOUT BotMCP
 prep01 two
-f=$(prep "ALSO_VERSION='no'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
 OUT=$(cd "$T" && zsh -c "$(cat "$f")" 2>&1)
 assert_contains "two: bump to a release that lacks one wrapper's asset is REFUSED before writing" "✗ Case E: BotMCP not in PsychQuant/msg release v2.0.0" "$OUT"
 assert_contains "two: …and the other asset was checked too" "✅ Case E: AllMCP present in PsychQuant/msg release v2.0.0" "$OUT"
 assert_contains "two: …nothing written" 'DESIRED_VERSION="1.0.0"' "$(cat "$T/dev/fx-mp/plugins/two/bin/bot-wrapper.sh")"
 two_stub 2.0.0 "AllMCP BotMCP"
 prep01 two
-f=$(prep "ALSO_VERSION='no'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/; s/^ALSO_VERSION='no'/ALSO_VERSION='yes'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
 OUT=$(cd "$T" && bash "$f" 2>&1)
-assert_contains "two: attended bump-together rewrites BOTH wrappers AND the manifest version (three files, literal pin + version live apart)" "DESIRED_VERSION: 1.0.0 → 2.0.0 in plugins/two/bin/all-wrapper.sh plugins/two/bin/bot-wrapper.sh plugins/two/.claude-plugin/plugin.json; version: 2.0.0" "$OUT"
+assert_contains "two: attended bump-together rewrites BOTH wrappers AND the manifest version (three files, literal pin + version live apart)" "DESIRED_VERSION: 1.0.0 → 2.0.0 in plugins/two/bin/all-wrapper.sh plugins/two/bin/bot-wrapper.sh plugins/two/.claude-plugin/plugin.json; version: 1.0.0 → 2.0.0" "$OUT"
 assert_contains "two: …all-wrapper.sh on disk"  'DESIRED_VERSION="2.0.0"' "$(cat "$T/dev/fx-mp/plugins/two/bin/all-wrapper.sh")"
 assert_contains "two: …bot-wrapper.sh on disk"  'DESIRED_VERSION="2.0.0"' "$(cat "$T/dev/fx-mp/plugins/two/bin/bot-wrapper.sh")"
 assert_contains "two: …manifest version on disk" '"version": "2.0.0"' "$(cat "$T/dev/fx-mp/plugins/two/.claude-plugin/plugin.json")"
@@ -426,7 +426,7 @@ chmod 755 "$T/dev/fx-mp/plugins/two/bin/all-wrapper.sh" "$T/dev/fx-mp/plugins/tw
 ( cd "$T/dev/fx-mp" && git add -A && git -c user.name=t -c user.email=t@t commit -qm "two: exec bits" && git push -q origin HEAD:master 2>/dev/null )
 printf 'do not touch\n' > "$T/outside-target"; ln -s "$T/outside-target" "$T/dev/fx-mp/plugins/two/bin/all-wrapper.sh.pbm-tmp"
 prep01 two
-f=$(prep "ALSO_VERSION='no'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
 OUT=$(cd "$T" && bash "$f" 2>&1)
 assert_contains "two: bump succeeded" "DESIRED_VERSION: 1.0.0 → 2.0.0" "$OUT"
 assert_contains "two: all-wrapper.sh is still executable after the bump" "755" "$(stat -f %Lp "$T/dev/fx-mp/plugins/two/bin/all-wrapper.sh")"
@@ -435,13 +435,13 @@ assert_contains "two: git sees a content change only, no mode change" "count=0" 
 assert_contains "two: the symlink target outside the repo is untouched" "do not touch" "$(cat "$T/outside-target")"
 rm -f "$T/dev/fx-mp/plugins/two/bin/all-wrapper.sh.pbm-tmp"; ( cd "$T/dev/fx-mp" && git checkout -q -- plugins/two )
 prep01 two
-f=$(prep "ALSO_VERSION='no'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='0.9.0'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='0.9.0'/" "$f"
 OUT=$(cd "$T" && bash "$f" 2>&1)
 assert_contains "two: NEW_PIN older than the pin is refused (no silent rollback)" "✗ Case E: NEW_PIN v0.9.0 不比目前 pin v1.0.0 新 — 不做 rollback" "$OUT"
 assert_contains "two: …nothing written" 'DESIRED_VERSION="1.0.0"' "$(cat "$T/dev/fx-mp/plugins/two/bin/bot-wrapper.sh")"
 chmod 555 "$T/dev/fx-mp/plugins/two/.claude-plugin"   # the manifest's directory is read-only → the third write (manifest) fails after the two wrappers went through
 prep01 two
-f=$(prep "ALSO_VERSION='no'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/; s/^ALSO_VERSION='no'/ALSO_VERSION='yes'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
 OUT=$(cd "$T" && bash "$f" 2>&1)
 chmod 755 "$T/dev/fx-mp/plugins/two/.claude-plugin"
 assert_contains "two: write-stage failure names the files that WERE written (no 'nothing written' claim)" "write-failed:" "$OUT"
@@ -451,7 +451,7 @@ assert_contains "two: …and the wrappers really are changed on disk" 'DESIRED_V
 ( cd "$T/dev/fx-mp" && git checkout -q -- plugins/two && rm -f plugins/two/.claude-plugin/*.pbm-* )
 chmod 555 "$T/dev/fx-mp/plugins/two/.claude-plugin"
 prep01 two
-f=$(prep "ALSO_VERSION='no'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/; s/^ALSO_VERSION='no'/ALSO_VERSION='yes'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
 OUT=$(cd "$T" && bash "$f" 2>&1)
 chmod 755 "$T/dev/fx-mp/plugins/two/.claude-plugin"
 assert_contains "two: attended write-stage failure says 已改 and names the rewritten files (never 'left as is')" "已改的檔案：plugins/two/bin/all-wrapper.sh plugins/two/bin/bot-wrapper.sh" "$OUT"
@@ -463,7 +463,7 @@ prep01 two
 run_both "two: unattended → not bumped (AUDIT), never Case E" 'BINARY_UNKNOWN_WHY' two "not bumped under unattended"
 unset IDD_ALL_UNATTENDED
 prep01 two
-f=$(prep "ALSO_VERSION='no'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
 OUT=$(cd "$T" && zsh -c "$(cat "$f")" 2>&1)
 assert_contains "two: attended bump rewrites both wrappers" "DESIRED_VERSION: 1.0.0 → 2.0.0" "$OUT"
 ( cd "$T/dev/fx-mp" && git add -A plugins/two && git -c user.name=t -c user.email=t@t commit -qm "chore(two): bump binary pin to v2.0.0 (DESIRED_VERSION)" && git push -q origin HEAD:master 2>/dev/null )
@@ -542,7 +542,7 @@ prep01 hp
 run_both "hp: unattended → not bumped (AUDIT), even for a dedicated key" 'BINARY_UNKNOWN_WHY' hp "not bumped under unattended"
 unset IDD_ALL_UNATTENDED
 prep01 hp
-f=$(prep "ALSO_VERSION='no'" hp); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='9.9.9'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" hp); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='9.9.9'/" "$f"
 OUT=$(cd "$T" && bash "$f" 2>&1)
 assert_contains "hp: attended bump rewrites binary_version in the manifest" "binary_version: 0.7.0 → 9.9.9" "$OUT"
 assert_contains "hp: …manifest on disk" '"binary_version": "9.9.9"' "$(cat "$T/dev/fx-mp/plugins/hp/.claude-plugin/plugin.json")"
@@ -560,7 +560,7 @@ PYX
 ( cd "$T/dev/fx-mp" && git add -A && git -c user.name=t -c user.email=t@t commit -qm lat && git push -q origin HEAD:master 2>/dev/null )
 printf '#!/bin/sh\n[ -n "${PBM_STUB_FAIL:-}" ] && exit 1\ncase "$*" in "release view v2.0.0 --repo PsychQuant/lat "*"--json assets"*) echo AllMCP ;; "release view "*"--json assets"*) exit 1 ;; *) echo v2.0.0 ;; esac\n' > "$T/gh-stub"   # v2.0.0 exists but lacks BotMCP
 prep01 lat
-f=$(prep "ALSO_VERSION='no'" lat); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" lat); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
 OUT=$(cd "$T" && bash "$f" 2>&1)
 assert_contains "lat: first row missing, second row unknown → still REFUSED (state does not downgrade)" "✗ Case E: release v2.0.0 缺至少一支 wrapper 宣告的 asset" "$OUT"
 assert_contains "lat: …the missing asset was named" "✗ Case E: BotMCP not in PsychQuant/lat release v2.0.0" "$OUT"
@@ -580,9 +580,9 @@ printf '#!/bin/sh\n[ -n "${PBM_STUB_FAIL:-}" ] && exit 1\ncase "$*" in "release 
 prep01 tk
 run_both "tk: Step 2 lists both keys as sources, one value" 'BINARY_UNKNOWN_WHY' tk "binary=1.0.0 pinsrc=binary_version,binaryVersion"
 prep01 tk
-f=$(prep "ALSO_VERSION='no'" tk); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/; s/^ALSO_VERSION='no'/ALSO_VERSION='yes'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" tk); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
 OUT=$(cd "$T" && bash "$f" 2>&1)
-assert_contains "tk: both keys and version bumped, manifest named once" "binary_version+binaryVersion: 1.0.0 → 2.0.0 in plugins/tk/.claude-plugin/plugin.json; version: 2.0.0" "$OUT"
+assert_contains "tk: both keys and version bumped, manifest named once" "binary_version+binaryVersion: 1.0.0 → 2.0.0 in plugins/tk/.claude-plugin/plugin.json; version: 1.0.0 → 2.0.0" "$OUT"
 assert_contains "tk: …binary_version on disk" '"binary_version": "2.0.0"' "$(cat "$T/dev/fx-mp/plugins/tk/.claude-plugin/plugin.json")"
 assert_contains "tk: …binaryVersion on disk (not undone by the second plan)" '"binaryVersion": "2.0.0"' "$(cat "$T/dev/fx-mp/plugins/tk/.claude-plugin/plugin.json")"
 assert_contains "tk: …version on disk" '"version": "2.0.0"' "$(cat "$T/dev/fx-mp/plugins/tk/.claude-plugin/plugin.json")"
@@ -603,7 +603,7 @@ prep01 mr
 run_both "mr: Step 2 → release_ahead=unknown with the multi-repo reason (never Case E off the first repo's tag)" 'BINARY_UNKNOWN_WHY' mr "下載點不能歸屬到單一已知 repo（rc 2）— release-ahead 未核對"
 run_both "mr: …decision line" 'BINARY_UNKNOWN_WHY' mr "release_ahead=unknown"
 prep01 mr
-f=$(prep "ALSO_VERSION='no'" mr); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" mr); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
 OUT=$(cd "$T" && bash "$f" 2>&1)
 assert_contains "mr: the bump fence refuses a multi-repo plugin" "✗ Case E: wrapper 指向多個 repo（a/x|b/y）" "$OUT"
 assert_contains "mr: …nothing written" 'DESIRED_VERSION="1.0.0"' "$(cat "$T/dev/fx-mp/plugins/mr/bin/b.sh")"
@@ -683,7 +683,7 @@ gh_stub 2.0.0 PsychQuant/vn VnBin
 prep01 vn
 run_both "vn: Step 2 reads the VERSION= literal as the pin and sees release v2.0.0 ahead" 'BINARY_UNKNOWN_WHY' vn "binary=1.2.3 pinsrc=wrapper:w.sh"
 prep01 vn
-f=$(prep "ALSO_VERSION='no'" vn); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
+f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" vn); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
 OUT=$(cd "$T" && zsh -c "$(cat "$f")" 2>&1)
 assert_contains "vn: the bump writes VERSION=\"2.0.0\" (the writer is not tied to the name DESIRED_VERSION)" 'VERSION="2.0.0"' "$(cat "$T/dev/fx-mp/plugins/vn/bin/w.sh")"
 assert_contains "vn: …and re-reads 2.0.0" "1.2.3 → 2.0.0" "$OUT"

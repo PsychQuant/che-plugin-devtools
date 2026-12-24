@@ -4,7 +4,7 @@ description: |
   部署 MCP Server 專案：編譯 binary、更新版本號、打包 .mcpb bundle、建立 GitHub Release 並上傳 asset。須在 MCP 專案目錄中執行。
   與鄰近 skill 的分工：本 skill 發到自己的 GitHub Release（讓人裝得到）；要讓人「找得到」需另外用 mcp-publish 上架官方 Registry；發完若懷疑改動沒生效，用 mcp-sync 檢查三處 binary 一致性。
 argument-hint: [version]
-allowed-tools: Read, Write, Edit, Bash(swift:*), Bash(lipo:*), Bash(file:*), Bash(shasum:*), Bash(git:*), Bash(gh:*), Bash(zip:*), Bash(rm:*), Bash(cp:*), Bash(mkdir:*), Bash(ls:*), Bash(chmod:*), Bash(npm:*), Bash(python:*), Bash(pip:*), Bash(codesign:*), Grep, Glob, AskUserQuestion
+allowed-tools: Read, Write, Edit, Bash(swift:*), Bash(bash:*), Bash(lipo:*), Bash(file:*), Bash(shasum:*), Bash(git:*), Bash(gh:*), Bash(zip:*), Bash(rm:*), Bash(cp:*), Bash(mkdir:*), Bash(ls:*), Bash(chmod:*), Bash(npm:*), Bash(python:*), Bash(pip:*), Bash(codesign:*), Grep, Glob, AskUserQuestion, Skill
 disable-model-invocation: true
 ---
 
@@ -128,15 +128,13 @@ xattr -cr mcpb/server/$BINARY_NAME
 #   3. 已裝 → 改成呼叫 `./scripts/sign-and-notarize.sh mcpb/server/$BINARY_NAME`
 #      (要求 `DEVELOPER_ID` + `NOTARY_PROFILE` env vars 已設)
 #
-# 偵測邏輯建議：
-#   if [ -f "scripts/sign-and-notarize.sh" ] && [ -n "$DEVELOPER_ID" ]; then
-#       ./scripts/sign-and-notarize.sh mcpb/server/$BINARY_NAME
-#   else
-#       codesign --force --sign - mcpb/server/$BINARY_NAME  # ad-hoc fallback
-#       echo "⚠ ad-hoc signed; macOS 26 users will hit TCC blockage"
-#       echo "  Install signing pipeline: /harness-devtools:mcp-sign-pipeline"
-#   fi
-codesign --force --sign - mcpb/server/$BINARY_NAME
+if [ -f "scripts/sign-and-notarize.sh" ] && [ -n "${DEVELOPER_ID:-}" ]; then
+    ./scripts/sign-and-notarize.sh mcpb/server/$BINARY_NAME
+else
+    codesign --force --sign - mcpb/server/$BINARY_NAME
+    echo "⚠ ad-hoc signed: every build has another identity, so users have to grant permissions again after each update"
+    echo "  Install the signing pipeline: /harness-devtools:mcp-sign-pipeline"
+fi
 ```
 
 #### A4: 驗證 Universal Binary
@@ -151,6 +149,22 @@ lipo -info mcpb/server/$BINARY_NAME
 mcpb/server/YourMCP: Mach-O universal binary with 2 architectures: [x86_64:Mach-O 64-bit executable x86_64] [arm64]
 Architectures in the fat file: mcpb/server/YourMCP are: x86_64 arm64
 ```
+
+#### A5: 簽章身分檢查（#107，發布前必跑）
+
+macOS 把權限（完全取用磁碟、行事曆等）連同**簽章身分**一起記住：識別碼加憑證。新版的身分變了，使用者原本給的權限就全部失效，而系統設定裡的開關仍然顯示開啟。這裡用 macOS 自己的比較方式，問新的 binary 符不符合上一個發布版的要求：
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" released --repo "$(gh repo view --json nameWithOwner -q .nameWithOwner)" --asset "$BINARY_NAME" --new mcpb/server/$BINARY_NAME
+echo "exit: $?"
+```
+
+| 結束碼 | 印出的字 | 做什麼 |
+|---|---|---|
+| 0 | `same` | 繼續 |
+| 4 | `no-earlier` | 第一次發布，或上一版沒有固定的身分（ad-hoc）：照實回報那一行，繼續 |
+| 3 | `changed` | **停下**。告訴使用者：發布之後，每個給過權限的人都要移除舊項目、重新加入（script 已印出步驟）。常見原因是這次沒有用原本的憑證簽，或識別碼變了。用 AskUserQuestion 問「中止並修好簽章（預設）」或「照樣發布」；選照樣發布時，把印出的步驟寫進這一版的 CHANGELOG 與 release notes |
+| 1 | `unknown` | **停下**，把原因告訴使用者。沒比到不等於沒變 |
 
 ---
 
@@ -667,11 +681,11 @@ gh repo edit {owner}/{repo} --description "{updated-description}"
 如果選擇「是」：
 
 ```bash
-cp mcpb/server/$BINARY_NAME ~/bin/
-chmod +x ~/bin/$BINARY_NAME
-xattr -cr ~/bin/$BINARY_NAME
-codesign --force --sign - ~/bin/$BINARY_NAME
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" install --from mcpb/server/$BINARY_NAME --to ~/bin/$BINARY_NAME
+echo "exit: $?"
 ```
+
+它換上新檔、保留原本的簽章（檔案沒有固定身分而 `DEVELOPER_ID` 有設定時，用那張憑證與先前安裝的識別碼重簽），再與**先前安裝的那一份**比較。印出 `IDENTITY: changed`（exit 3）時，檔案已經裝好，但先前給它的權限都失效了：把印出的三個步驟原樣告訴使用者。exit 1 是沒有裝成功，或沒有比成功，原因在那一行。
 
 **驗證**：
 ```bash
@@ -695,7 +709,7 @@ echo "=== Binary Consistency Check ==="
 shasum -a 256 mcpb/server/$BINARY_NAME ~/bin/$BINARY_NAME
 ```
 
-**預期**：兩個 hash 完全一致（因為剛從 mcpb/server 複製到 ~/bin）。
+**預期**：兩個 hash 完全一致。例外只有一種：Step 5 印了 `signature: signed again with DEVELOPER_ID`，那時 ~/bin 那一份多了簽章，hash 一定不同，不算不一致。
 
 ### Step 2: 架構確認
 
@@ -718,7 +732,25 @@ lipo -info ~/bin/$BINARY_NAME
 
 ---
 
-## Phase 4: 發布為 Claude Code Plugin（可選）
+## Phase 4: 更新 Claude Code Plugin
+
+### Step A: 已經有 plugin 帶這個 binary（固定步驟，#108）
+
+這一步不問要不要做。先找這台電腦上有沒有 plugin 從這個 repo 下載 binary：
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" ships --repo "$(gh repo view --json nameWithOwner -q .nameWithOwner)"
+echo "exit: $?"
+```
+
+- **印出一行以上**（`plugin<TAB>marketplace<TAB>目錄`）：每一個都用 Skill tool 呼叫 `/harness-devtools:plugin-update <plugin>`。它的 Case E 會把 pin 升到剛發布的版本，**plugin 自己的 version 一起升**：version 沒變時 Claude Code 不會換掉已安裝的 plugin，新的 binary 到不了使用者。推送之前照它自己的步驟確認。順序固定是 release 先、plugin 後。
+- **沒有印出任何一行**：沒有現有的 plugin，走下面的 Step B。
+- stderr 有 `the repository of plugin … cannot be read` 時，把那幾個 plugin 的名字告訴使用者：它們有沒有用到這個 binary，script 讀不出來。
+- 使用者明說這次不要動 plugin 時照他的意思，並在完成報告寫明 plugin 仍指向舊版。
+
+做完 Step A（有找到 plugin）就跳到 Phase 5。
+
+### Step B: 第一次做成 plugin（可選）
 
 使用 AskUserQuestion 詢問：
 > 是否要同時發布為 Claude Code Plugin？

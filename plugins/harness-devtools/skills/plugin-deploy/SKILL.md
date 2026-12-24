@@ -368,8 +368,11 @@ binary 對應的獨立 repo（如 `PsychQuant/che-word-mcp`）才是使用者主
 cd "$MARKETPLACE_ROOT"
 git add "plugins/{plugin-name}" ".claude-plugin/marketplace.json"
 git commit -m "release: {plugin-name} v{new_version} — {簡述變更}"
-git push origin main
+# #108: a changed binary pin goes out only with a raised plugin version, and only to a release that exists
+git fetch -q origin main && bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" publish --plugin-dir "plugins/{plugin-name}" --base origin/main && git push origin main
 ```
+
+`PUBLISH: refused`（exit 3）或 `unknown`（exit 1）時沒有 push：照那一行修好（它會寫出要升到哪一個號碼，或缺哪一個 release 檔），amend 之後重跑。
 
 ### Step 7.5: 版號 tag（#42）
 

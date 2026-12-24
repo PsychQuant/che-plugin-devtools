@@ -5,7 +5,7 @@ description: |
   Use when: CLI 改完要出新版；「發布 CLI」「deploy 這個工具」「出 v1.2.0」「release」。
   防止的失敗：先 build 再改版本號，導致 binary 內嵌舊版號（--version 說謊）；Release 只附單一架構 binary，Intel 或 Apple Silicon 其中一邊裝不起來；忘了同步 CHANGELOG，marketplace 顯示過時資訊。
 argument-hint: [version]
-allowed-tools: Read, Write, Edit, Bash(swift:*), Bash(lipo:*), Bash(file:*), Bash(shasum:*), Bash(git:*), Bash(gh:*), Bash(rm:*), Bash(cp:*), Bash(mkdir:*), Bash(ls:*), Bash(chmod:*), Bash(codesign:*), Bash(xattr:*), Grep, Glob, AskUserQuestion
+allowed-tools: Read, Write, Edit, Bash(swift:*), Bash(bash:*), Bash(lipo:*), Bash(file:*), Bash(shasum:*), Bash(git:*), Bash(gh:*), Bash(rm:*), Bash(cp:*), Bash(mkdir:*), Bash(ls:*), Bash(chmod:*), Bash(codesign:*), Bash(xattr:*), Grep, Glob, AskUserQuestion, Skill
 disable-model-invocation: true
 ---
 
@@ -207,15 +207,13 @@ xattr -cr .release/$BINARY_NAME
 #   2. 沒裝 → 提示使用者跑 `/harness-devtools:mcp-sign-pipeline`（CLI 同樣適用）
 #   3. 已裝 + `DEVELOPER_ID` 已 export → 改呼叫 `./scripts/sign-and-notarize.sh .release/$BINARY_NAME`
 #
-# 偵測邏輯建議：
-#   if [ -f "scripts/sign-and-notarize.sh" ] && [ -n "$DEVELOPER_ID" ]; then
-#       ./scripts/sign-and-notarize.sh .release/$BINARY_NAME
-#   else
-#       codesign --force --sign - .release/$BINARY_NAME  # ad-hoc fallback
-#       echo "⚠ ad-hoc signed; macOS 26 users may see Gatekeeper warning"
-#       echo "  Install signing pipeline: /harness-devtools:mcp-sign-pipeline"
-#   fi
-codesign --force --sign - .release/$BINARY_NAME
+if [ -f "scripts/sign-and-notarize.sh" ] && [ -n "${DEVELOPER_ID:-}" ]; then
+    ./scripts/sign-and-notarize.sh .release/$BINARY_NAME
+else
+    codesign --force --sign - .release/$BINARY_NAME
+    echo "⚠ ad-hoc signed: every build has another identity, so users have to grant permissions again after each update"
+    echo "  Install the signing pipeline: /harness-devtools:mcp-sign-pipeline"
+fi
 ```
 
 ### Step 4: 驗證 binary + 內嵌版本
@@ -229,6 +227,22 @@ lipo -info .release/$BINARY_NAME
 **預期**：
 - `Mach-O universal binary with 2 architectures: [x86_64] [arm64]`
 - 版本號顯示 `{version}`（如果顯示舊版本，表示 Phase 1 的 version bump 沒生效，**停下來檢查**）
+
+### Step 5: 簽章身分檢查（#107，發布前必跑）
+
+macOS 把權限（完全取用磁碟、行事曆等）連同**簽章身分**一起記住：識別碼加憑證。新版的身分變了，使用者原本給的權限就全部失效，而系統設定裡的開關仍然顯示開啟。這裡用 macOS 自己的比較方式，問新的 binary 符不符合上一個發布版的要求：
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" released --repo "$(gh repo view --json nameWithOwner -q .nameWithOwner)" --asset "$BINARY_NAME" --new .release/$BINARY_NAME
+echo "exit: $?"
+```
+
+| 結束碼 | 印出的字 | 做什麼 |
+|---|---|---|
+| 0 | `same` | 繼續 |
+| 4 | `no-earlier` | 第一次發布，或上一版沒有固定的身分（ad-hoc）：照實回報那一行，繼續 |
+| 3 | `changed` | **停下**。告訴使用者：發布之後，每個給過權限的人都要移除舊項目、重新加入（script 已印出步驟）。常見原因是這次沒有用原本的憑證簽，或識別碼變了。用 AskUserQuestion 問「中止並修好簽章（預設）」或「照樣發布」；選照樣發布時，把印出的步驟寫進這一版的 CHANGELOG 與 release notes |
+| 1 | `unknown` | **停下**，把原因告訴使用者。沒比到不等於沒變 |
 
 ---
 
@@ -390,6 +404,22 @@ rm -rf .release
 
 ---
 
+## Phase 3.5: 更新帶這個 binary 的 plugin（固定步驟，#108）
+
+這一步不問要不要做。先找這台電腦上有沒有 plugin 從這個 repo 下載 binary：
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" ships --repo "$(gh repo view --json nameWithOwner -q .nameWithOwner)"
+echo "exit: $?"
+```
+
+- **印出一行以上**（`plugin<TAB>marketplace<TAB>目錄`）：每一個都用 Skill tool 呼叫 `/harness-devtools:plugin-update <plugin>`。它的 Case E 會把 pin 升到剛發布的版本，**plugin 自己的 version 一起升**：version 沒變時 Claude Code 不會換掉已安裝的 plugin，新的 binary 到不了使用者。推送之前照它自己的步驟確認。順序固定是 release 先、plugin 後。
+- **沒有印出任何一行**：這個 CLI 沒有對應的 plugin，直接到 Phase 4。
+- stderr 有 `the repository of plugin … cannot be read` 時，把那幾個 plugin 的名字告訴使用者：它們有沒有用到這個 binary，script 讀不出來。
+- 使用者明說這次不要動 plugin 時照他的意思，並在完成報告寫明 plugin 仍指向舊版。
+
+---
+
 ## Phase 4: 完成報告
 
 ```markdown
@@ -425,5 +455,5 @@ curl -fsSL https://github.com/{owner}/{repo}/releases/latest/download/{binary} -
 | Dropbox 衝突導致 build 失敗 | `rm -rf .build` 後重新編譯 |
 | lipo 失敗 | 確認兩種架構都編譯成功 |
 | gh release create 卡住 | 用 `gh api` + `curl` 分步驟上傳 |
-| codesign 失敗 | `codesign --force --sign -` 用 ad-hoc 簽名 |
+| codesign 失敗 | 先修好憑證。改用 ad-hoc（`codesign --force --sign -`）會換掉簽章身分，使用者給過的權限全部失效（#107） |
 | binary 版本號是舊的 | 確認 Phase 1 已更新 Version.swift 再 build（不能先 build 再 bump） |
