@@ -14,7 +14,7 @@ claude plugin install doc-guardian@che-plugin-devtools
 
 | Plugin | 版本 | 做什麼 |
 |---|---|---|
-| [`harness-devtools`](plugins/harness-devtools) | 2.9.0 | 外掛、MCP、Swift CLI 和 macOS App 的開發與發布（26 個技能）|
+| [`harness-devtools`](plugins/harness-devtools) | 2.10.0 | 外掛、MCP、Swift CLI 和 iOS／macOS App 的開發與發布（27 個技能）|
 | [`doc-guardian`](plugins/doc-guardian) | 2.0.2 | 文件紀律守門：CHANGELOG / README / CLAUDE.md / wiki 不准落後於 code（4 skills + 3 hooks）|
 
 兩者互補：**harness-devtools 管「怎麼把東西發布出去」，doc-guardian 管「發布時文件要對」。**
@@ -37,6 +37,8 @@ claude plugin install doc-guardian@che-plugin-devtools
 
 ```bash
 # 單元測試
+xcrun swift test --package-path plugins/harness-devtools/app-tools \
+  --scratch-path "$HOME/Library/Caches/harness-devtools/app-tools"       # 44 項，會實際建置 App；沒有 XcodeGen 時略過 3 項
 bash    plugins/harness-devtools/scripts/test-app-update.sh             # 11 項，macOS 上另可傳入已公證的 ZIP
 bash    plugins/harness-devtools/scripts/test-resolve-marketplace.sh     # 149
 bash    plugins/harness-devtools/scripts/test-check-skill-references.sh  # 15

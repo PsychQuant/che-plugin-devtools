@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-24
+
+### Added
+
+- 新增 `/harness-devtools:app-create`：建立 iOS、macOS 或兩者皆支援的 SwiftUI App 專案，並把產品決定（要不要「登入時開啟」、要發布到哪裡）連同原因與日期記在 App 根目錄的 `app-decisions.json`。同一題只問一次，也能替既有的 App 補問。
+- 新增 `app-tools`，沒有外部相依的 Swift package：`decisions` 讀寫決定並核對程式是否一致，`project-info` 從 Xcode 讀取版本與平台，`new-project` 以 XcodeGen 產生專案。
+- 新增 `templates/app`：題目目錄、專案骨架，以及以系統狀態為準的「登入時開啟」開關。
+- `docs/design-principles.md` 寫明 `app-*` 的邊界規則、搬動範圍與拆分條件。
+
 ### Changed
 
 - repo 由 `PsychQuant` 移到 `PsychQuantAgent` 組織；安裝說明與連結改用新網址，marketplace 名稱不變。
