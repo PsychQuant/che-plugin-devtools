@@ -42,7 +42,8 @@
 #   release_assets <owner/repo> [x.y.z]         # asset names of that release (latest when no version), one per line; the release is
 #                                               #   looked up as tag v<x.y.z> first, bare <x.y.z> second (real tags are v-prefixed; pins are
 #                                               #   stored bare); a name that fails the allowlist is printed as "?" so "absent" and
-#                                               #   "unprintable" stay distinguishable; rc 1 on failure
+#                                               #   "unprintable" stay distinguishable; rc 1 on failure, and for a draft: gh shows it
+#                                               #   to whoever may write, and nobody else can download it (#108)
 #   version_gt <a> <b>                          # rc 0 a>b / 1 not / 2 not comparable (non x.y.z)
 #
 # WHY THIS EXISTS
@@ -1122,16 +1123,16 @@ latest_release_version() {
 }
 
 release_assets() {
-  local repo="$1" tag="${2:-}" gh out n
+  local repo="$1" tag="${2:-}" gh out n q='if .isDraft then error("a draft") else .assets[].name end'
   _pbm_repo_ok "$repo" || return 1
   gh=$(_pbm_gh) || return 1
   if [ -n "$tag" ]; then
     tag=${tag#v}; _pbm_version_ok "$tag" || return 1
     # pins are stored bare (0.3.0) while every real release tag is v0.3.0 (the wrappers build `v$DESIRED_VERSION` themselves);
     # try the v-prefixed tag first, the bare one second — a bare-only lookup made Signal 1 permanently "未核對" (#22 verify R3)
-    out=$("$gh" release view "v$tag" --repo "$repo" --json assets -q '.assets[].name' 2>/dev/null) \
-      || out=$("$gh" release view "$tag" --repo "$repo" --json assets -q '.assets[].name' 2>/dev/null) || return 1
-  else out=$("$gh" release view --repo "$repo" --json assets -q '.assets[].name' 2>/dev/null) || return 1; fi
+    out=$("$gh" release view "v$tag" --repo "$repo" --json assets,isDraft -q "$q" 2>/dev/null) \
+      || out=$("$gh" release view "$tag" --repo "$repo" --json assets,isDraft -q "$q" 2>/dev/null) || return 1
+  else out=$("$gh" release view --repo "$repo" --json assets,isDraft -q "$q" 2>/dev/null) || return 1; fi
   while IFS= read -r n; do
     [ -n "$n" ] || continue
     if _pbm_name_ok "$n"; then printf '%s\n' "$n"; else printf '?\n'; fi

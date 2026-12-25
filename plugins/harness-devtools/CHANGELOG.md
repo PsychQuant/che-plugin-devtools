@@ -10,6 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `scripts/plugin-binary-meta.sh`：wrapper 從 manifest 讀 pin 時，reader 改用 wrapper 自己的 grep pattern 對 manifest 原文求值（含 `head -1` / `cut` / `sed`），不再另用 json.load 取值（#93）。原本 `"binary_version" : "5.0.0"`（冒號前有空白）會讓 wrapper 的 grep 讀不到、退回 `version`，reader 卻回報 `5.0.0|binary_version`、rc 0。現在兩者讀出不同值、`if grep -q '"KEY"…'` 與 json.load 對 KEY 在不在看法不同、或 pattern 超出可翻譯的 ERE 子集（群組、`|`、反向參照、`*?` / `+?` 這類疊加量詞、`\<` `\>` 等 GNU 錨點、BRE 裡不在開頭的 `^` 或不在結尾的 `$`、manifest 含非 ASCII 成員時的 `[[:space:]]` 等 POSIX 類別），一律 rc 4；manifest 以原始換行讀入，CRLF 的 `\r` 與 grep 一樣保留。同時收緊五條既有的寬鬆形狀規則（#94），各自認不得就 rc 4：`if [[ -f "$X" ]]` 的 X 必須是讀取所用的 manifest 變數；`grep -o` 不帶 `-E` 只認在 BRE 與 ERE 意思相同的 pattern，管線必須是 `[head -1 |] cut` 或 `[head -1 |] sed`；值之後只能是 `;` 或註解（`VAR=x true`、`VAR=x &`、`VAR=x ||` 不算賦值）；同行守門必須是整個前綴（`false && [ -z … ] &&`、`! [ -z … ] &&` 不算）；由 `DESIRED_VERSION` 衍生的 tag 變數只認 `v$DESIRED_VERSION` / `$DESIRED_VERSION`。`scripts/test-plugin-binary-meta.sh` 加 25 條斷言（211 → 236，加上 zsh 3 條共 239）。
 
+## [3.0.0] - 2026-12-25
+
+### Added
+
+- 新增 `scripts/one-release.sh`：一個程式完成 binary 與 plugin 的發版（`plan`、`prepare`、`publish`），另有 `check` 給 CI 用。設定寫在 repo 根目錄的 `.harness-release.json`。`prepare` 不會在 branch 上留下還沒發布的版號，建置後比對簽章身分 (#107, #108)。
+- 新增 `scripts/plugin-release-check.sh`：推送 plugin 之前檢查版號與 release (#108)。
+- 新增 `scripts/signing-identity.sh`：發布前比對簽章身分與 entitlements，換了身分就停下 (#107)。
+
+### Changed
+
+- **BREAKING**：plugin 與它的 binary 一律同號。`plugin-update` 把 pin 與 plugin version 都改成新 release 的號碼；號碼不同，或那個號碼的 release 不存在，就拒絕推送，wrapper 會退回最新版也一樣拒絕 (#108)。
+- `mcp-deploy`、`cli-deploy` 發布後固定更新帶這個 binary 的 plugin (#108)。
+- `plugin-deploy` 對帶 binary 的 plugin 不再問 patch／minor／major，version 就是 binary release 的號碼；拿掉「先 deploy plugin，之後再發 binary」(#108)。
+- `plugin-upgrade` 不再自己升帶 binary 的 plugin 的版號，也不再直接 `git push`，改由 `mcp-deploy`／`plugin-update` 做 (#108)。
+- 還是 draft 的 release 不再算已發布 (#108)。
+
 ## [2.11.0] - 2026-12-24
 
 ### Added
