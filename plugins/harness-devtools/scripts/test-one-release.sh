@@ -136,15 +136,19 @@ is "…sends nothing, because the branch never has the number" "$(main_of) $(cat
 fresh; building 'kill -INT $PPID; sleep 1'; run prepare; same_as_before "stopped while the build runs: as before"
 fresh; building 'kill -9 $PPID; sleep 1'; run prepare; is "killed: the number is still in the files" "$(grep -c '1\.2\.1' "$T/w/src.swift")" 1
 run plan; want "…and the next command puts them back" 0 "put back the files of a prepare that was stopped"; same_as_before "…as before"
-fresh; building 'kill -9 $PPID; sleep 1'; run prepare; echo '// mine' >> "$T/w/src.swift"; run prepare; want "…but not when somebody worked in them" 3 "not committed"
+fresh; building 'test $(git show $RELEASE_COMMIT:src.swift | grep -c 1.2.1)$(git show HEAD:src.swift | grep -c 1.2.1) = 10'; run prepare; want "a build from a clean copy gets the commit that has the number" 0 "RELEASE: ready"
+fresh; building 'echo x >> plugins/tool/SKILL.md; kill -9 $PPID; sleep 1'; run prepare; run prepare; want "killed, and another file was changed: the number goes, that file stays" 3 "put back the files"
+is "…so the usual commit does not take the number along" "$(grep -c '1\.2\.1' "$T/w/src.swift") $(W status --porcelain)" "0  M plugins/tool/SKILL.md"
+fresh; building 'kill -9 $PPID; sleep 1'; run prepare; echo '// mine' >> "$T/w/src.swift"; run prepare; want "…but not when somebody worked in them: it says what to set back" 3 "set it back before you commit: src.swift to 1.2.0"
 is "…that work stays" "$(tail -1 "$T/w/src.swift")" "// mine"
 fresh; building 'bash \\"$RUN_AGAIN\\" plan > ../second'; export RUN_AGAIN="$H"; run prepare; want "a second command while prepare runs does not disturb it" 0 "RELEASE: ready"
-grep -q "prepare is running here" "$T/second" && ok "…and is refused" || bad "…and is refused" "$(cat "$T/second")"
+grep -q "is running here" "$T/second" && ok "…and is refused" || bad "…and is refused" "$(cat "$T/second")"
 fresh; building 'git checkout -q -b topic'; run prepare; same_as_before "another branch is checked out while the build runs: main never had the number"
 fresh; sed -i '' 's/1\.2\.0/1.2.1/' "$T/w/src.swift"; W commit -qam "fix: mine"; run prepare; want "a number that somebody wrote by hand: it does not say to push" 3 "set it back first: src.swift to 1.2.0"
 fresh; rm -rf "$T/x"; git clone -q "$T/o.git" "$T/x"; git -C "$T/x" commit -q --allow-empty -m "fix: other"; git -C "$T/x" push -q origin main; run prepare; want "origin is ahead" 3 "pull first"; rm -rf "$T/x"
 fresh; building "git commit -qam 'fix: meanwhile'"; run prepare; want "a commit while the build runs takes the number along: that is said, and nothing is prepared" 1 "Do not push it before you set it back to 1.2.0"
 is "…and it is not dropped" "$(W log -1 --format=%s)" "fix: meanwhile"
+fresh; building "echo more >> src.swift; git commit -qam 'fix: meanwhile'"; run prepare; want "…also when that commit has more in the same file" 3 "Do not push it before you set it back to 1.2.0"
 fresh; sed -i '' 's/"test": "[^"]*"/"test": "mv .harness-release.json ..\/away"/' "$T/w/.harness-release.json"; W commit -qam "fix: conf"; W push -q origin main; run prepare
 want "the configuration cannot be read when build is due: stopped, not skipped" 1 "build could not be read"
 fresh; run prepare --version 1.2.0;        want "a number that is released: refused" 3 "tag v1.2.0 already"
@@ -234,6 +238,8 @@ for b in "release create" "release download" "release edit"; do
   rm "$T/break"; run publish --version 1.2.1; want "…run again: released" 0 "RELEASE: ok"
   is "…notarized once" "$(grep -c notarized "$T/order")" 1
 done
+fresh; sed -i '' 's#"notarize": "[^"]*"#"notarize": "bash \\"$RUN_AGAIN\\" prepare > ../second; true"#' "$T/w/.harness-release.json"; W commit -qam "fix: conf"; W push -q origin main; export RUN_AGAIN="$H"; run prepare; run publish --version 1.2.1
+want "prepare while publish runs" 0 "RELEASE: ok"; grep -q "is running here" "$T/second" && ok "…is refused, so the files are the notarized ones" || bad "…is refused" "$(cat "$T/second")"
 fresh; run prepare; : > "$T/fail-notarize"; run publish --version 1.2.1; want "notarize fails: stopped" 1 "notarize failed"
 is "…without a tag" "$(O tag | tr '\n' ' ')" "v1.2.0 "
 fresh; run prepare; echo z > "$(W rev-parse --absolute-git-dir)/harness-release/v1.2.1/out/ToolMCP"; run publish --version 1.2.1
@@ -248,7 +254,9 @@ somebody() { rm -rf "$T/x"; git clone -q "$T/o.git" "$T/x"; git -C "$T/x" commit
 half() { fresh; run prepare; echo "release create" > "$T/break"; run publish --version 1.2.1; rm "$T/break"; }
 half; somebody; B=$(main_of); run publish --version 1.2.1; want "origin moved after the tag: the release is finished first, then it says how to bring both together" 3 "v1.2.1 is public, but origin/main moved"
 is "…the release is public, and the branch of the other is untouched" "$(ls -A "$T/rel/v1.2.1" | tr '\n' ' ')$(main_of)" "ToolMCP ToolMCP.sha256 $B"
-C=$(printf '%s' "$OUT" | sed -nE 's/.*(git merge [0-9a-f]+).*/\1/p'); W pull -q --no-rebase origin main; (cd "$T/w" && eval "$C -m Merge -q"); run prepare; want "…before the push, prepare does not say to undo it" 3 "run publish --version 1.2.1, then push main"
+C=$(printf '%s' "$OUT" | sed -nE 's/.*(git merge [0-9a-f]+).*/\1/p'); W pull -q --no-rebase origin main; (cd "$T/w" && eval "$C -m Merge -q"); somebody; W pull -q --rebase origin main; run plan; want "…a rebase does not make it a number without a release" 3 "run publish --version 1.2.1, then push main"
+C=$(W ls-remote origin refs/tags/v1.2.1 | cut -f1); W merge -q -m "Merge" "$C"
+run prepare; want "…before the push, prepare does not say to undo it" 3 "run publish --version 1.2.1, then push main"
 W push -q origin main; run publish --version 1.2.1
 want "…and after that it is done" 0 "RELEASE: ok"; is "…origin has the number" "$(O show main:src.swift | grep -c '"1.2.1"')" 1
 half; run prepare --version 1.2.1;         want "prepare after the tag: it sends to publish" 3 "run publish --version 1.2.1"
