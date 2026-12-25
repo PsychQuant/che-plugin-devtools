@@ -7,11 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-- `plugin-health`：Phase 3 的版本同步檢查遇到沒有 `version` 的 marketplace entry 會 `KeyError`，整段一行結果都印不出來。改用 `.get`，這種 entry 另外印一行「marketplace.json entry has no version」，其他 plugin 照常回報。這是 #26 列舉中的第 2 項，第 1、3–6、8、9 項未處理（#26）。
-
 ### Added
 - `scripts/test-plugin-health-snippets.sh`（16 條斷言）：從 SKILL.md 取出 Phase 3 的區塊，對暫存的 marketplace 執行（#26）。
+
+### Fixed
+- `plugin-health`：Phase 3 的版本同步檢查遇到沒有 `version` 的 marketplace entry 會 `KeyError`，整段一行結果都印不出來。改用 `.get`，這種 entry 另外印一行「marketplace.json entry has no version」，其他 plugin 照常回報。這是 #26 列舉中的第 2 項，第 1、3–6、8、9 項未處理（#26）。
 
 ## [3.0.0] - 2026-12-25
 
@@ -168,6 +168,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   三個既有函式的簽章與回傳格式不變（14 個 consumer 不必動）。
 
+**Performance**
+
+一次完整掃描 **0.90s → 0.25s**，測試 suite **103.6s → 21s**。兩處，都是砍 spawn：
+
+- **worktree 判定加了無 subprocess 的快路徑。** 原本每個候選一次 `git rev-parse`。
+  改成先往上走到最近的 `.git` 看型態：**是目錄就必定是 main checkout、不可能是
+  worktree**，直接判定——38 個候選裡 33 個走這條。只有 `.git` 是**檔案**時才呼叫 git，
+  因為 linked worktree 與 submodule 都用檔案（本機那 5 個檔案裡有 2 個是 submodule），
+  這一格確實不能只看型態決定。git 呼叫 38 → 5。
+
+- **`find_plugin_marketplace` 一次查詢從 33 次索引重建降為 1 次**（見 Fixed）。
+
+- **走訪與剖析改用 shell 內建。** `dirname` 換成 `${var%/*}`（每個 manifest 省 2 次、
+  walk-up 每層各省 1 次），抽名字的 `sed | sed | head` 併成單一 sed。約 340 次 spawn
+  降到約 40 次。合併後的 sed 在真實的多行 manifest 上與原三段式輸出相同；單行 JSON
+  兩者都回空字串、同樣退回 `python3` fallback，行為未變。
+
+**不做 shell 變數快取**（曾實作、已移除）。所有呼叫點都是
+`$(resolve_marketplace_root x)`，函式整個跑在子 shell 裡，它設的變數回不到父 shell
+——那份快取一次都沒生效。留著會讓讀者以為有快取，比沒有更糟。
+
+提案階段寫的是「不加快取，已量測 0.079s」。那個數字**只量了 sed 抽名字**，沒把
+worktree 偵測算進去；結論碰巧對，但依據是錯的。真正的成本在 spawn，所以修在那裡。
+
 ### Added
 
 - **`marketplace_candidates <name>`**——回傳所有命中的 root，一行一個，precedence
@@ -202,30 +226,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   配相對的 `../.git`。直接比字串會把**每一個這樣的子目錄**都判成 worktree——實際踩到，
   `che-local-plugins` 因此完全解析不到。
 
-### Performance
-
-一次完整掃描 **0.90s → 0.25s**，測試 suite **103.6s → 21s**。兩處，都是砍 spawn：
-
-- **worktree 判定加了無 subprocess 的快路徑。** 原本每個候選一次 `git rev-parse`。
-  改成先往上走到最近的 `.git` 看型態：**是目錄就必定是 main checkout、不可能是
-  worktree**，直接判定——38 個候選裡 33 個走這條。只有 `.git` 是**檔案**時才呼叫 git，
-  因為 linked worktree 與 submodule 都用檔案（本機那 5 個檔案裡有 2 個是 submodule），
-  這一格確實不能只看型態決定。git 呼叫 38 → 5。
-
-- **`find_plugin_marketplace` 一次查詢從 33 次索引重建降為 1 次**（見 Fixed）。
-
-- **走訪與剖析改用 shell 內建。** `dirname` 換成 `${var%/*}`（每個 manifest 省 2 次、
-  walk-up 每層各省 1 次），抽名字的 `sed | sed | head` 併成單一 sed。約 340 次 spawn
-  降到約 40 次。合併後的 sed 在真實的多行 manifest 上與原三段式輸出相同；單行 JSON
-  兩者都回空字串、同樣退回 `python3` fallback，行為未變。
-
-**不做 shell 變數快取**（曾實作、已移除）。所有呼叫點都是
-`$(resolve_marketplace_root x)`，函式整個跑在子 shell 裡，它設的變數回不到父 shell
-——那份快取一次都沒生效。留著會讓讀者以為有快取，比沒有更糟。
-
-提案階段寫的是「不加快取，已量測 0.079s」。那個數字**只量了 sed 抽名字**，沒把
-worktree 偵測算進去；結論碰巧對，但依據是錯的。真正的成本在 spawn，所以修在那裡。
-
 ## [2.3.0] - 2026-08-26
 
 ### Fixed
@@ -249,7 +249,7 @@ worktree 偵測算進去；結論碰巧對，但依據是錯的。真正的成�
 - **`plugin-update` Phase 1.5 Signal 1 同一段**，同樣改成具名報出（該處是 warn 不是
   BLOCK，符合 plugin-update 的協助型定位，但沉默與「檢查過沒問題」不可區分）。
 
-### 這是同一個失敗類別的第三次
+**這是同一個失敗類別的第三次**
 
 `#16` 修的兩個（`resolve-marketplace.sh` 的 zsh word-split、`plugin-update` 不檢查
 回傳碼）與本次是同一形狀：**失敗變成空字串，然後被當成沒事**。三次都不是「寫錯

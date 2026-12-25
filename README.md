@@ -55,7 +55,7 @@ bash    plugins/harness-devtools/scripts/test-release-tag.sh             # 200
 bash    plugins/harness-devtools/scripts/test-deploy-tag-fences.sh       # 133
 bash    plugins/harness-devtools/scripts/test-plugin-health-snippets.sh  # 16（在暫存的 marketplace 上跑 plugin-health Phase 3 的區塊）
 bash    plugins/doc-guardian/scripts/test-doc-update-config.sh           # 20
-python3 plugins/doc-guardian/scripts/test-validate-changelog.py          # 11
+python3 plugins/doc-guardian/scripts/test-validate-changelog.py          # 13
 
 # 引用完整性（文件裡的 /plugin:skill 是否都真的存在）
 bash plugins/harness-devtools/scripts/check-skill-references.sh
