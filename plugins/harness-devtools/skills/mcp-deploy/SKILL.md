@@ -840,11 +840,18 @@ EOF
 
 Wrapper script 會自動從 GitHub Release 下載 binary（如果本機沒有）。
 
+heredoc 帶引號（`'WRAPPER'`），讓 `$HOME`、`$BINARY`、`$@` 原樣寫進 wrapper；`REPO=` 那一行因此先寫固定標記 `__MCP_REPO_FULL__`，heredoc 之後再用 `sed` 換成 Step 0 的 `$MCP_REPO_FULL`（#59）。換之前先核對它是單獨一行的 `owner/repo`：Step 0 的變數沒帶到這個 shell（每個 bash block 可能是獨立的呼叫）時這裡會停下，不寫出 `REPO=""` 的 wrapper；值裡有換行也停下（`grep -x` 是逐行比對，只看 grep 會讓每一行各自合格的多行值通過）。之後任何一步失敗都會刪掉寫到一半、還帶著標記的 wrapper。
+
 ```bash
-cat > "$PLUGIN_DIR/bin/{project-name}-wrapper.sh" << 'WRAPPER'
+# 恰好一行（grep -x 逐行比對，多行值會每行各自合格），且那一行是 owner/repo
+[ "$(printf '%s\n' "${MCP_REPO_FULL:-}" | wc -l | tr -d ' ')" = 1 ] \
+  && printf '%s\n' "${MCP_REPO_FULL:-}" | grep -qxE '[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*' \
+  || { echo "✗ Step 4: MCP_REPO_FULL 不是 owner/repo（${MCP_REPO_FULL:-空}）— 先在同一個 shell 重跑 Step 0；停止，不建立 wrapper"; exit 1; }
+WRAPPER_FILE="$PLUGIN_DIR/bin/{project-name}-wrapper.sh"
+cat > "$WRAPPER_FILE" << 'WRAPPER'
 #!/bin/bash
 # Auto-download wrapper for {BinaryName}
-REPO="$MCP_REPO_FULL"
+REPO="__MCP_REPO_FULL__"
 BINARY_NAME="{BinaryName}"
 INSTALL_DIR="$HOME/bin"
 
@@ -871,7 +878,13 @@ fi
 
 exec "$BINARY" "$@"
 WRAPPER
-chmod +x "$PLUGIN_DIR/bin/{project-name}-wrapper.sh"
+# 標記換成實際的 owner/repo（上面已核對是單獨一行、只含 A-Z a-z 0-9 _ . - 與一個 /，所以 sed 的 # 分隔與替換字串都不會被誤讀）
+# 失敗時連同 wrapper 一起刪掉，不留下帶著標記、REPO 不對的檔案
+sed "s#__MCP_REPO_FULL__#$MCP_REPO_FULL#" "$WRAPPER_FILE" > "$WRAPPER_FILE.tmp" && mv "$WRAPPER_FILE.tmp" "$WRAPPER_FILE" \
+  || { echo "✗ Step 4: 無法把 owner/repo 寫進 wrapper — 停止"; rm -f "$WRAPPER_FILE.tmp" "$WRAPPER_FILE"; exit 1; }
+grep -qxF "REPO=\"$MCP_REPO_FULL\"" "$WRAPPER_FILE" && ! grep -qF '__MCP_REPO_FULL__' "$WRAPPER_FILE" \
+  || { echo "✗ Step 4: wrapper 的 REPO= 不是 $MCP_REPO_FULL — 停止"; rm -f "$WRAPPER_FILE"; exit 1; }
+chmod +x "$WRAPPER_FILE"
 ```
 
 ### Step 5: 建立 README.md

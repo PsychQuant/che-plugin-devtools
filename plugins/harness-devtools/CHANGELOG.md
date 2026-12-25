@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `scripts/test-plugin-health-snippets.sh`（16 條斷言）：從 SKILL.md 取出 Phase 3 的區塊，對暫存的 marketplace 執行（#26）。
+- `scripts/test-sign-pipeline-snippets.sh`（28 條斷言）：從 SKILL.md 取出 Step 3.2 的兩個區塊（填 `{{TARGET_NAME}}`、填 `{{SIGNING_IDENTIFIER}}`）實際執行，再跑裝好的腳本到 keychain 檢查為止；簽章與公證本身不在測試範圍（#36）。
+
 ### Fixed
+- `plugin-health`：Phase 3 的版本同步檢查遇到沒有 `version` 的 marketplace entry 會 `KeyError`，整段一行結果都印不出來。改用 `.get`，這種 entry 另外印一行「marketplace.json entry has no version」，其他 plugin 照常回報。這是 #26 列舉中的第 2 項，第 1、3–6、8、9 項未處理（#26）。
+- `mcp-sign-pipeline`：Step 3.2 裝進專案的 `scripts/sign-and-notarize.sh`，`ENTITLEMENTS` 的預設值寫死成 `Sources/CheICalMCP/Entitlements.plist`，而 Step 3.1 把 plist 放在 `Sources/$TARGET_NAME/`。target 不叫 `CheICalMCP` 的專案沒設 `ENTITLEMENTS` 就直接跑會停在「entitlements file not found」。模板改用 `{{TARGET_NAME}}`，Step 3.2 由 `cp` 改為 `sed` 代換；`TARGET_NAME` 是空的，或含英數與 `.` `_` `-` 以外的字元時，先停下不寫檔。已經用舊版裝好的專案不會自動更新，要重跑 Step 3.2 或手動改那一行（#36）。
+- `scripts/test-resolve-marketplace.sh`：不再讀執行它的機器上的 `~/Developer`。原本有八條斷言（`known marketplace → absolute path`、`macdoc resolves`、`discovers >= 20 marketplaces` 等）比對的是真實的 `$HOME/Developer` 底下的 checkout，機器上多一份同名 marketplace 的 clone、或根本沒有那些 repo，測試就失敗，與 resolver 無關。現在測試在暫存目錄建一個假的 `HOME`，裡面有每一種 checkout 形狀（aggregator、單一 plugin、兩層深且自報名稱與目錄名不同、同名巢狀、真的 linked git worktree、同一個 marketplace 的兩份獨立 checkout），所有斷言都對它跑；同名兩份 checkout 的案例只斷言「兩份都是候選、取第一個、有警告」，不斷言取到哪一個路徑。要檢查這台機器真實的 registry 時用 `RESOLVE_MARKETPLACE_TEST_LOCAL=1`，那一節的失敗標成 `[環境]`、不計入 FAIL，只有它失敗時 exit 3（#67、#77）。
+- `mcp-deploy` Phase 4 Step 4：產生的 wrapper 的 `REPO=` 那一行現在是實際的 `owner/repo`（#59）。heredoc 帶引號（`<< 'WRAPPER'`），原本 `REPO="$MCP_REPO_FULL"` 原樣寫進檔案，wrapper 執行時沒有這個變數，查的是 `https://api.github.com/repos//releases/latest`。現在那一行先寫固定標記，heredoc 之後用 `sed` 換成 `$MCP_REPO_FULL`；換之前以其他區塊同一條 `owner/repo` 樣式核對、並要求恰好一行，不合（含 Step 0 的變數沒帶到這個 shell 而為空、值裡有換行）就停下、不建立 wrapper；換完再核對 `REPO=` 那一行，heredoc 之後任何一步失敗都刪掉寫到一半的 wrapper。`$HOME`、`$BINARY`、`$@` 照舊原樣寫入。`scripts/test-deploy-tag-fences.sh` 加 24 條斷言（三種 shell 時 34 條）。
+- `cli-deploy` Phase 0 Step 3：讀不到 `Version.swift` 時的 tag 備援只認版號 tag（#45）。原本 `git describe --tags --abbrev=0` 取最近的任何 tag，走 IDD 的 repo 會讀到 `idd-N-baseline`／`idd-N-verified`，後面的 bump 建議與 release tag 都建立在這個值上。現在加 `--match 'v[0-9]*'`，去掉 `v` 之後還要以數字開頭、只含 `0-9 A-Z a-z . + -`；找不到就照原有規則預設 `0.1.0`。備援寫成一個 bash 區塊，`scripts/test-deploy-tag-fences.sh` 以 fixture repo 實跑（加 7 條斷言，三種 shell 時 11 條）。
 - `scripts/plugin-binary-meta.sh`：wrapper 從 manifest 讀 pin 時，reader 改用 wrapper 自己的 grep pattern 對 manifest 原文求值（含 `head -1` / `cut` / `sed`），不再另用 json.load 取值（#93）。原本 `"binary_version" : "5.0.0"`（冒號前有空白）會讓 wrapper 的 grep 讀不到、退回 `version`，reader 卻回報 `5.0.0|binary_version`、rc 0。現在兩者讀出不同值、`if grep -q '"KEY"…'` 與 json.load 對 KEY 在不在看法不同、或 pattern 超出可翻譯的 ERE 子集（群組、`|`、反向參照、`*?` / `+?` 這類疊加量詞、`\<` `\>` 等 GNU 錨點、BRE 裡不在開頭的 `^` 或不在結尾的 `$`、manifest 含非 ASCII 成員時的 `[[:space:]]` 等 POSIX 類別），一律 rc 4；manifest 以原始換行讀入，CRLF 的 `\r` 與 grep 一樣保留。同時收緊五條既有的寬鬆形狀規則（#94），各自認不得就 rc 4：`if [[ -f "$X" ]]` 的 X 必須是讀取所用的 manifest 變數；`grep -o` 不帶 `-E` 只認在 BRE 與 ERE 意思相同的 pattern，管線必須是 `[head -1 |] cut` 或 `[head -1 |] sed`；值之後只能是 `;` 或註解（`VAR=x true`、`VAR=x &`、`VAR=x ||` 不算賦值）；同行守門必須是整個前綴（`false && [ -z … ] &&`、`! [ -z … ] &&` 不算）；由 `DESIRED_VERSION` 衍生的 tag 變數只認 `v$DESIRED_VERSION` / `$DESIRED_VERSION`。`scripts/test-plugin-binary-meta.sh` 加 25 條斷言（211 → 236，加上 zsh 3 條共 239）。
 
 ## [3.0.0] - 2026-12-25
@@ -165,6 +174,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   三個既有函式的簽章與回傳格式不變（14 個 consumer 不必動）。
 
+**Performance**
+
+一次完整掃描 **0.90s → 0.25s**，測試 suite **103.6s → 21s**。兩處，都是砍 spawn：
+
+- **worktree 判定加了無 subprocess 的快路徑。** 原本每個候選一次 `git rev-parse`。
+  改成先往上走到最近的 `.git` 看型態：**是目錄就必定是 main checkout、不可能是
+  worktree**，直接判定——38 個候選裡 33 個走這條。只有 `.git` 是**檔案**時才呼叫 git，
+  因為 linked worktree 與 submodule 都用檔案（本機那 5 個檔案裡有 2 個是 submodule），
+  這一格確實不能只看型態決定。git 呼叫 38 → 5。
+
+- **`find_plugin_marketplace` 一次查詢從 33 次索引重建降為 1 次**（見 Fixed）。
+
+- **走訪與剖析改用 shell 內建。** `dirname` 換成 `${var%/*}`（每個 manifest 省 2 次、
+  walk-up 每層各省 1 次），抽名字的 `sed | sed | head` 併成單一 sed。約 340 次 spawn
+  降到約 40 次。合併後的 sed 在真實的多行 manifest 上與原三段式輸出相同；單行 JSON
+  兩者都回空字串、同樣退回 `python3` fallback，行為未變。
+
+**不做 shell 變數快取**（曾實作、已移除）。所有呼叫點都是
+`$(resolve_marketplace_root x)`，函式整個跑在子 shell 裡，它設的變數回不到父 shell
+——那份快取一次都沒生效。留著會讓讀者以為有快取，比沒有更糟。
+
+提案階段寫的是「不加快取，已量測 0.079s」。那個數字**只量了 sed 抽名字**，沒把
+worktree 偵測算進去；結論碰巧對，但依據是錯的。真正的成本在 spawn，所以修在那裡。
+
 ### Added
 
 - **`marketplace_candidates <name>`**——回傳所有命中的 root，一行一個，precedence
@@ -199,30 +232,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   配相對的 `../.git`。直接比字串會把**每一個這樣的子目錄**都判成 worktree——實際踩到，
   `che-local-plugins` 因此完全解析不到。
 
-### Performance
-
-一次完整掃描 **0.90s → 0.25s**，測試 suite **103.6s → 21s**。兩處，都是砍 spawn：
-
-- **worktree 判定加了無 subprocess 的快路徑。** 原本每個候選一次 `git rev-parse`。
-  改成先往上走到最近的 `.git` 看型態：**是目錄就必定是 main checkout、不可能是
-  worktree**，直接判定——38 個候選裡 33 個走這條。只有 `.git` 是**檔案**時才呼叫 git，
-  因為 linked worktree 與 submodule 都用檔案（本機那 5 個檔案裡有 2 個是 submodule），
-  這一格確實不能只看型態決定。git 呼叫 38 → 5。
-
-- **`find_plugin_marketplace` 一次查詢從 33 次索引重建降為 1 次**（見 Fixed）。
-
-- **走訪與剖析改用 shell 內建。** `dirname` 換成 `${var%/*}`（每個 manifest 省 2 次、
-  walk-up 每層各省 1 次），抽名字的 `sed | sed | head` 併成單一 sed。約 340 次 spawn
-  降到約 40 次。合併後的 sed 在真實的多行 manifest 上與原三段式輸出相同；單行 JSON
-  兩者都回空字串、同樣退回 `python3` fallback，行為未變。
-
-**不做 shell 變數快取**（曾實作、已移除）。所有呼叫點都是
-`$(resolve_marketplace_root x)`，函式整個跑在子 shell 裡，它設的變數回不到父 shell
-——那份快取一次都沒生效。留著會讓讀者以為有快取，比沒有更糟。
-
-提案階段寫的是「不加快取，已量測 0.079s」。那個數字**只量了 sed 抽名字**，沒把
-worktree 偵測算進去；結論碰巧對，但依據是錯的。真正的成本在 spawn，所以修在那裡。
-
 ## [2.3.0] - 2026-08-26
 
 ### Fixed
@@ -246,7 +255,7 @@ worktree 偵測算進去；結論碰巧對，但依據是錯的。真正的成�
 - **`plugin-update` Phase 1.5 Signal 1 同一段**，同樣改成具名報出（該處是 warn 不是
   BLOCK，符合 plugin-update 的協助型定位，但沉默與「檢查過沒問題」不可區分）。
 
-### 這是同一個失敗類別的第三次
+**這是同一個失敗類別的第三次**
 
 `#16` 修的兩個（`resolve-marketplace.sh` 的 zsh word-split、`plugin-update` 不檢查
 回傳碼）與本次是同一形狀：**失敗變成空字串，然後被當成沒事**。三次都不是「寫錯

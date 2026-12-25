@@ -198,7 +198,8 @@ import json, os
 with open('.claude-plugin/marketplace.json') as f:
     mp = json.load(f)
 
-mp_versions = {p['name']: p['version'] for p in mp['plugins']}
+# entry 可以沒有 version（#26）：用 .get，缺的在下面另外印一行，不要讓整段因 KeyError 中斷
+mp_versions = {p['name']: p.get('version') for p in mp['plugins']}
 
 # 讀每個 plugin 的 plugin.json
 for plugin_dir in sorted(os.listdir('plugins')):
@@ -211,6 +212,8 @@ for plugin_dir in sorted(os.listdir('plugins')):
     mp_ver = mp_versions.get(plugin_dir, '(not in marketplace)')
     if mp_ver == '(not in marketplace)':
         print(f'⚠️  {plugin_dir}: v{pj_ver} — not in marketplace.json')
+    elif mp_ver is None:
+        print(f'⚠️  {plugin_dir}: v{pj_ver} — marketplace.json entry has no version')
     elif pj_ver != mp_ver:
         print(f'⚠️  {plugin_dir}: plugin.json={pj_ver} marketplace.json={mp_ver}')
     else:
