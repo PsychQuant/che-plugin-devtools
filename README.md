@@ -51,7 +51,7 @@ bash    plugins/harness-devtools/scripts/test-skill-create-snippets.sh zsh  # 27
 bash    plugins/harness-devtools/scripts/test-sign-pipeline-snippets.sh  # 28（跑 mcp-sign-pipeline Step 3.2 的區塊與裝好的腳本；不簽章、不公證）
 bash    plugins/harness-devtools/scripts/test-resolve-mcp-project.sh     # 31
 bash    plugins/harness-devtools/scripts/test-plugin-binary-meta.sh      # 242
-bash    plugins/harness-devtools/scripts/test-plugin-update-fences.sh    # 464（約 2 分鐘）
+bash    plugins/harness-devtools/scripts/test-plugin-update-fences.sh    # 490（約 2 分鐘）
 bash    plugins/harness-devtools/scripts/test-release-tag.sh             # 200
 bash    plugins/harness-devtools/scripts/test-deploy-tag-fences.sh       # 178
 bash    plugins/harness-devtools/scripts/test-plugin-health-snippets.sh  # 16（在暫存的 marketplace 上跑 plugin-health Phase 3 的區塊）

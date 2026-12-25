@@ -163,13 +163,23 @@ if [ -z "$MP_ROOT" ] || [ ! -d "$MP_ROOT" ]; then
     if [ -n "$WANT_MP" ]; then
         echo "✗ Phase 0.1: plugin '$PLUGIN_NAME' 不在 marketplace '$WANT_MP' 的任何 checkout 裡（本次限定在該 marketplace 解析）。" >&2
     else
-        echo "✗ Phase 0.1: plugin '$PLUGIN_NAME' 不在任何已註冊的 marketplace 裡。" >&2
+        # 只說「範圍內找到的都沒有」（#95）：marketplace 可能已註冊、只是在搜尋範圍外（#91 的情況）
+        echo "✗ Phase 0.1: 搜尋範圍內找到的 marketplace 都沒有列出 plugin '$PLUGIN_NAME'（範圍外的 marketplace 即使已註冊也看不到，見下方）。" >&2
     fi
     echo "  已搜尋：$(list_marketplaces | while IFS= read -r m; do printf '%s ' "$(clean "$m")"; done)" >&2
     # 搜尋範圍要說出來（#91）：marketplace 放在更深的地方時，上面那份清單看起來就像「沒上架」。
-    # 範圍改了（_marketplace_manifests 的 -maxdepth 與第 4 層的 prune）這一行要一起改。
-    echo "  搜尋範圍：$(clean "$MARKETPLACE_SEARCH_ROOT") 本身與底下一到三層的 repo，即 <根>/.claude-plugin/marketplace.json 到 <根>/a/b/repo/.claude-plugin/marketplace.json（find 的深度 5，算到檔案本身；scripts/resolve-marketplace.sh 的 _marketplace_manifests）。" >&2
-    echo "  marketplace 放得更深或不在這裡時，把 MARKETPLACE_SEARCH_ROOT 設成它上面的目錄再跑 Step 0.1。" >&2
+    # 範圍改了（_marketplace_manifests 的 -maxdepth、第 4 層的 prune、略過的目錄名）這幾行要一起改。
+    # 根目錄用 printf '%s\n' 印、保留反斜線（#95）：反斜線是路徑的一部分，clean 會把它去掉而印錯路徑；
+    # echo 在 zsh 會解讀反斜線（\c 截斷整行），所以這一行不用 echo。
+    printf '%s\n' "  搜尋範圍：$(printf '%s' "$MARKETPLACE_SEARCH_ROOT" | LC_ALL=C tr -d '[:cntrl:]' | LC_ALL=C cut -c1-200) 本身與底下一到三層的 repo。" >&2
+    echo "    找的是 <repo>/.claude-plugin/marketplace.json，<repo> 是根目錄本身或它底下一到三層的任何目錄（目錄名不拘（下列四種除外），例如 <根>/a/b/repo）；" >&2
+    echo "    算到檔案本身是 find 的深度 5（scripts/resolve-marketplace.sh 的 _marketplace_manifests）。名為 .git、node_modules、.build、.venv 的目錄不進去。" >&2
+    echo "    只搜到這一層，是為了不讓 find 對整棵樹多走一層。" >&2
+    echo "  marketplace 在範圍外時，把 MARKETPLACE_SEARCH_ROOT 設成那份 checkout 本身（含 .claude-plugin 的目錄）再跑 Step 0.1；" >&2
+    echo "  設成更上層的目錄也可以，但那份 checkout 必須在它底下三層以內，否則 manifest 仍然超過深度 5。" >&2
+    # 之後每個 block 的 load_plugin_ctx 都以「當下的」MARKETPLACE_SEARCH_ROOT 重建索引再驗（marketplace_index），
+    # 只在 Step 0.1 設一次，下一個 block 就會以預設值重驗而失敗
+    echo "  之後每個 block 開頭的 load_plugin_ctx 都會以當時的 MARKETPLACE_SEARCH_ROOT（沒設時是 \$HOME/Developer）重新索引、驗證，所以同一個值必須在之後每個 block 都設著，例如在啟動 Claude Code 的環境裡就設好。" >&2
     echo "" >&2
     echo "  plugin-update 只同步**已上架**的 plugin。你要的可能是：" >&2
     echo "    · plugin 檔案已存在（例如在它自己的原始碼 repo 裡）但還沒上架" >&2
