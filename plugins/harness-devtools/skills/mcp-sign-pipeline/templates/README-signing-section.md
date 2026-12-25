@@ -67,7 +67,7 @@ spctl -a -vvv -t install path/to/{{TARGET_NAME}}
 
 ```bash
 SKIP_CODESIGN=1 ./scripts/build-mcpb.sh   # ad-hoc signed; do NOT ship the result
-make install                              # installs ad-hoc to ~/bin (dev only)
+make install                              # installs to ~/bin: with the release identity when DEVELOPER_ID is set, else ad-hoc (dev only)
 ```
 
 The build script also **auto-skips signing** when `DEVELOPER_ID` is unset OR the cert isn't in your keychain — so contributors / CI / forks can build a working unsigned artifact for testing without manually setting `SKIP_CODESIGN`. (You'll see a clear "Skipping codesign" warning when this happens.) `make release-signed` enforces signing via `REQUIRE_CODESIGN=1` and fails fast if anything is missing.
