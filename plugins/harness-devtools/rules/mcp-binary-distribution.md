@@ -168,18 +168,48 @@ MCP source repo (e.g. che-msg)              Plugin marketplace repo
               │                                       │
               ├─ Build binary                        ├─ Bump plugin.json version
               ├─ Create GitHub Release              ├─ Update marketplace.json
-              └─ Phase 4: bump plugin (opt-in) ──► └─ 使用者裝了就拿到新 binary
+              └─ Phase 4: bump plugin (固定) ───► └─ 使用者裝了就拿到新 binary
                       ↑
                       └── 如果跳過 Phase 4，plugin-deploy 必須 block
 ```
+
+### 一律同號（#108）
+
+binary（MCP server 或 CLI）和帶它的 plugin 永遠同一個版號，寫版號的檔案也都相同。任何一邊改了，全部一起升。`scripts/plugin-release-check.sh publish` 在推送前檢查：號碼不同，或那個號碼的 release 不存在、缺檔，就拒絕推送。wrapper 會退回 `releases/latest` 也不算通過，那只會讓使用者安靜地拿到舊版。
+
+以前號碼不同的，下一次發版改成比兩邊都大的同一個號碼。
+
+### 發版程式與 CI 檢查
+
+`scripts/one-release.sh` 把整個發版做完：算出下一個號碼、寫進每一個地方、測試、建置、公證、發布 binary、下載回來核對，**最後**才推 plugin。repo 根目錄放一份 `.harness-release.json`：
+
+```json
+{
+  "repository": "owner/repo",
+  "plugin_dir": "plugins/my-plugin",
+  "version_files": [{"path": "Sources/Kit/Version.swift", "text": "static let current = \"{version}\""}],
+  "test": "swift test",
+  "build": "scripts/build-release.sh",
+  "notarize": "scripts/notarize-release.sh",
+  "assets": ["my-mcp", "my-mcp.sha256"]
+}
+```
+
+`plugin_dir` 的 `version` 不必再列。其他寫版號的地方都要列，包括同一個 repo 的 `.claude-plugin/marketplace.json` 裡這個 plugin 的 `version`（`plugin-update` 會寫那裡；漏列時 `prepare` 會拒絕）。`text` 在檔案裡只能出現一次，同一個檔案有好幾個 `"version"` 時把前一行一起寫進去，例如 `"\"name\": \"my-plugin\",\n      \"version\": \"{version}\""`。
+
+`build` 把 `assets` 的檔案放進 `$RELEASE_OUT`。`test` 與 `build` 跑的時候，新號碼只在工作目錄的檔案裡，`HEAD` 還是前一個 commit：從乾淨複本建置的腳本（`git archive`、`git worktree`、clone）要用 `$RELEASE_COMMIT`，用 `HEAD` 會把舊號碼的程式發布成新版。會把檔案送出去的動作（公證）放在 `notarize`。`prepare` 會把每個 macOS 程式的簽章身分與上一版比對（#107），變了就停下。
+
+plugin 在另一個 repo 時不寫 `plugin_dir`，發布之後跑 `plugin-update`。`plan` 會找出這台電腦上那個 plugin，讀它已發布的版號（可能要幾分鐘）；讀不到時它會說是哪一個，號碼要自己確認比那個 plugin 大。
+
+CI 跑 `one-release.sh check`：號碼不一致，或那個號碼沒有公開的 release，就失敗。它只需要讀取權限，環境裡要有 `GH_TOKEN`。
 
 ### 正確順序
 
 | 場景 | 順序 |
 |------|------|
-| **只改 MCP code（修 bug、加 tool）** | `mcp-deploy` → Phase 4 opt-in → plugin 自動 bump |
-| **只改 plugin shell（wrapper、skill、agent）** | `plugin-deploy` 即可，binary 不需動 |
-| **同時改兩邊** | 先 `mcp-deploy` 發 release，再 `plugin-deploy` |
+| **只改 MCP code（修 bug、加 tool）** | `mcp-deploy` → Phase 4 Step A（固定）更新每一個帶這個 binary 的 plugin，pin 與 plugin version 都改成這次的號碼（只有第一次做成 plugin 是可選的） |
+| **只改 plugin shell（wrapper、skill、agent）** | 一樣先 `mcp-deploy`：binary 用新號碼重新發布，再更新 plugin。只升 plugin 會指向不存在的 release |
+| **同時改兩邊** | 先 commit plugin 的改動，再 `mcp-deploy`；它的 Phase 4 把 plugin 改成同一個號碼並推出去。`plugin-deploy` 只用在第一次上架 |
 
 ### Deploy skill 的 cross-check
 

@@ -19,8 +19,8 @@ hasnt() { case "$2" in *"$3"*) bad "$1 (found [$3])" "$2" ;; *) ok "$1" ;; esac;
 same()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (expected [$3], got [$2])"; fi; }
 command -v "$SH" >/dev/null 2>&1 || { echo "skipped: no $SH on this machine"; exit 0; }
 
-# the one ```bash block of SKILL.md that mentions the template
-python3 -I - "$SKILL_DIR/SKILL.md" 'templates/sign-and-notarize.sh' > "$T/step32.sh" <<'PY'
+# block <text> — the one ```bash block of SKILL.md that contains <text>
+block() { python3 -I - "$SKILL_DIR/SKILL.md" "$1" <<'PY'
 import re, sys
 s = open(sys.argv[1], encoding="utf-8").read()
 blocks = [b for b in re.findall(r"```bash\n(.*?)```", s, re.S) if sys.argv[2] in b]
@@ -28,12 +28,21 @@ if len(blocks) != 1:
     sys.exit(f"{len(blocks)} bash blocks contain {sys.argv[2]!r}")
 sys.stdout.write(blocks[0])
 PY
+}
+block 'templates/sign-and-notarize.sh' > "$T/step32.sh"
 [ -s "$T/step32.sh" ] && ok "found the Step 3.2 block" || bad "Step 3.2 block not found"
+block "SIGNING_IDENTIFIER='<identifier>'" > "$T/identifier.sh"
+[ -s "$T/identifier.sh" ] && ok "found the signing identifier block (#107)" || bad "signing identifier block not found"
 
 # install <project dir> <target name> — run the block the way the skill does: the three
 # values are shell variables of the calling shell
 install() {
   OUT=$(TARGET="$1" TARGET_NAME="$2" SKILL_DIR="$SKILL_DIR" "$SH" "$T/step32.sh" 2>&1); RC=$?
+}
+# identify <project dir> <identifier> — run the second block, with the value filled in as the skill says
+identify() {
+  sed "s/<identifier>/$2/" "$T/identifier.sh" > "$T/identifier-filled.sh"
+  OUT=$(TARGET="$1" "$SH" "$T/identifier-filled.sh" 2>&1); RC=$?
 }
 # `security` stub: no identities. The installed script reaches its keychain pre-flight and
 # stops there on every platform, without touching a real keychain.
@@ -58,10 +67,19 @@ same "exit 0" "$RC" "0"
 has  "says what it installed" "$OUT" "default ENTITLEMENTS: Sources/FxTool/Entitlements.plist"
 [ -x "$P/scripts/sign-and-notarize.sh" ] && ok "scripts/sign-and-notarize.sh is executable" || bad "scripts/sign-and-notarize.sh missing or not executable"
 INSTALLED=$(cat "$P/scripts/sign-and-notarize.sh" 2>/dev/null)
-hasnt "no placeholder left in the installed script" "$INSTALLED" "{{"
+hasnt "no {{TARGET_NAME}} left in the installed script" "$INSTALLED" "{{TARGET_NAME}}"
 has   "the default points at the target's own plist" "$INSTALLED" 'ENTITLEMENTS="${ENTITLEMENTS:-$PROJECT_DIR/Sources/FxTool/Entitlements.plist}"'
 same  "everything except the placeholder lines is the template" \
   "$(printf '%s\n' "$INSTALLED" | grep -v 'FxTool' | cksum)" "$(printf '%s\n' "$TPL" | grep -v '{{TARGET_NAME}}' | cksum)"
+
+echo "the second block sets the signing identifier (#107)"
+sign "$P"
+has   "before it: the installed script stops and says why" "$OUT" "the signing identifier is not set"
+identify "$P" com.example.fxtool
+same  "exit 0" "$RC" "0"
+INSTALLED=$(cat "$P/scripts/sign-and-notarize.sh" 2>/dev/null)
+has   "the identifier is in the installed script" "$INSTALLED" 'DEFAULT_IDENTIFIER="com.example.fxtool"'
+hasnt "after both blocks no placeholder is left" "$INSTALLED" "{{"
 
 echo "the installed script finds the plist Step 3.1 put there"
 sign "$P"

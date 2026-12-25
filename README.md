@@ -14,7 +14,7 @@ claude plugin install doc-guardian@che-plugin-devtools
 
 | Plugin | 版本 | 做什麼 |
 |---|---|---|
-| [`harness-devtools`](plugins/harness-devtools) | 2.11.0 | 外掛、MCP、Swift CLI 和 iOS／macOS App 的開發與發布（29 個技能）|
+| [`harness-devtools`](plugins/harness-devtools) | 3.0.0 | 外掛、MCP、Swift CLI 和 iOS／macOS App 的開發與發布（29 個技能）|
 | [`doc-guardian`](plugins/doc-guardian) | 2.0.2 | 文件紀律守門：CHANGELOG / README / CLAUDE.md / wiki 不准落後於 code（4 skills + 3 hooks）|
 
 兩者互補：**harness-devtools 管「怎麼把東西發布出去」，doc-guardian 管「發布時文件要對」。**
@@ -40,12 +40,15 @@ claude plugin install doc-guardian@che-plugin-devtools
 xcrun swift test --package-path plugins/harness-devtools/app-tools \
   --scratch-path "$HOME/Library/Caches/harness-devtools/app-tools"       # 122 項，會實際建置 App；沒有 XcodeGen 時略過 4 項
 bash    plugins/harness-devtools/scripts/test-resolve-marketplace.sh     # 149
+bash    plugins/harness-devtools/scripts/test-one-release.sh             # 150
+bash    plugins/harness-devtools/scripts/test-plugin-release-check.sh    # 85
+bash    plugins/harness-devtools/scripts/test-signing-identity.sh        # 65
 bash    plugins/harness-devtools/scripts/test-check-skill-references.sh  # 15
 bash    plugins/harness-devtools/scripts/test-check-skill-creator.sh     # 37（逾時與訊號的測試需要 perl）
 bash    plugins/harness-devtools/scripts/test-validate-skill-input.sh    # 64
 bash    plugins/harness-devtools/scripts/test-skill-create-snippets.sh   # 27（bash 下跑 SKILL.md 的區塊）
 bash    plugins/harness-devtools/scripts/test-skill-create-snippets.sh zsh  # 27（zsh 下跑同一批區塊）
-bash    plugins/harness-devtools/scripts/test-sign-pipeline-snippets.sh  # 23（跑 mcp-sign-pipeline Step 3.2 的區塊與裝好的腳本；不簽章、不公證）
+bash    plugins/harness-devtools/scripts/test-sign-pipeline-snippets.sh  # 28（跑 mcp-sign-pipeline Step 3.2 的區塊與裝好的腳本；不簽章、不公證）
 bash    plugins/harness-devtools/scripts/test-resolve-mcp-project.sh     # 31
 bash    plugins/harness-devtools/scripts/test-plugin-binary-meta.sh      # 214
 bash    plugins/harness-devtools/scripts/test-plugin-update-fences.sh    # 452（約 2 分鐘）

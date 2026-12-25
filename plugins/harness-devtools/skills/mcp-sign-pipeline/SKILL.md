@@ -110,16 +110,25 @@ cp "$SKILL_DIR/templates/Entitlements.plist" "$TARGET/Sources/$TARGET_NAME/Entit
 
 #### Step 3.2: sign-and-notarize.sh
 
-The template is env-var driven (DEVELOPER_ID, NOTARY_PROFILE, ENTITLEMENTS) and has one substitution: `{{TARGET_NAME}}`, which sets the default of `ENTITLEMENTS` to the file Step 3.1 installed (`Sources/$TARGET_NAME/Entitlements.plist`). A plain `cp` would leave the default pointing at a path that does not exist (#36).
+The template is env-var driven (DEVELOPER_ID, NOTARY_PROFILE, ENTITLEMENTS) and has two substitutions. The first block fills in `{{TARGET_NAME}}`, which sets the default of `ENTITLEMENTS` to the file Step 3.1 installed (`Sources/$TARGET_NAME/Entitlements.plist`). A plain `cp` would leave the default pointing at a path that does not exist (#36). The second block fills in `{{SIGNING_IDENTIFIER}}`; until then the installed script stops with "the signing identifier is not set".
 
 ```bash
 # Step 3.2: TARGET_NAME goes into a sed replacement and a path — letters, digits, . _ - only
 case "$TARGET_NAME" in ''|.*|-*|*[!A-Za-z0-9._-]*) echo "✗ Step 3.2: TARGET_NAME is empty or has characters other than letters, digits, . _ -"; exit 1 ;; esac
 mkdir -p "$TARGET/scripts" || exit 1
 sed "s/{{TARGET_NAME}}/$TARGET_NAME/g" "$SKILL_DIR/templates/sign-and-notarize.sh" > "$TARGET/scripts/sign-and-notarize.sh" || exit 1
-if grep -q '{{' "$TARGET/scripts/sign-and-notarize.sh"; then echo "✗ Step 3.2: a placeholder is left in scripts/sign-and-notarize.sh"; exit 1; fi
+if grep -qF '{{TARGET_NAME}}' "$TARGET/scripts/sign-and-notarize.sh"; then echo "✗ Step 3.2: {{TARGET_NAME}} is left in scripts/sign-and-notarize.sh"; exit 1; fi
 chmod +x "$TARGET/scripts/sign-and-notarize.sh"
 echo "→ Step 3.2: scripts/sign-and-notarize.sh installed (default ENTITLEMENTS: Sources/$TARGET_NAME/Entitlements.plist)"
+```
+
+**Set the fixed signing identifier (#107).** For a project that already has a signed release, it is the identifier of that release, so the permissions users gave keep working; read it from the released file. For a first signed release, use the target name.
+
+```bash
+SIGNING_IDENTIFIER='<identifier>'   # codesign -dv <released binary> 2>&1 | sed -n 's/^Identifier=//p' — or the target name
+case "$SIGNING_IDENTIFIER" in ''|*[!A-Za-z0-9._-]*) echo "✗ not an identifier: '$SIGNING_IDENTIFIER'" >&2; exit 1 ;; esac
+sed -i '' "s/{{SIGNING_IDENTIFIER}}/$SIGNING_IDENTIFIER/" "$TARGET/scripts/sign-and-notarize.sh"
+grep -n '^DEFAULT_IDENTIFIER=' "$TARGET/scripts/sign-and-notarize.sh"
 ```
 
 #### Step 3.3: Modify build script (build-mcpb.sh / build-cli.sh)
@@ -160,11 +169,19 @@ install: release
 	rm -f ~/bin/$(BINARY_NAME)
 	cp .build/release/$(BINARY_NAME) ~/bin/$(BINARY_NAME)
 	chmod +x ~/bin/$(BINARY_NAME)
-	codesign --force --sign - ~/bin/$(BINARY_NAME)
-	@echo "Installed: ~/bin/$(BINARY_NAME) (ad-hoc signed — dev only)"
+	@if [ -n "$$DEVELOPER_ID" ]; then \
+		codesign --force --options runtime --entitlements "Sources/{{TARGET_NAME}}/Entitlements.plist" --identifier "$(SIGNING_IDENTIFIER)" --sign "$$DEVELOPER_ID" ~/bin/$(BINARY_NAME) \
+		&& echo "Installed: ~/bin/$(BINARY_NAME) (same identity as the release: permissions stay)"; \
+	else \
+		codesign --force --identifier "$(SIGNING_IDENTIFIER)" --sign - ~/bin/$(BINARY_NAME) \
+		&& echo "Installed: ~/bin/$(BINARY_NAME) (ad-hoc, dev only). Permissions given to the earlier file stop working:" \
+		&& echo "  remove its entry with − in System Settings, Privacy & Security, add the file again, restart the server."; \
+	fi
 ```
 
-If `install:` target doesn't exist, create it. If exists, only add `rm -f` line at the start of recipe.
+Define `SIGNING_IDENTIFIER := {{SIGNING_IDENTIFIER}}` next to `BINARY_NAME`, with the same value as in `sign-and-notarize.sh` (#107).
+
+If `install:` target doesn't exist, create it. If it exists, add the `rm -f` line at the start of the recipe **and replace whatever signs or copies without signing by the `if … fi` part above**: a recipe that keeps its plain `cp` installs a file with another identity, and the permissions of the earlier one stop working (#107). The `--entitlements` file is the same one the release uses; without it macOS refuses the permissions it stands for.
 
 #### Step 3.5: README "Signing & Notarization" subsection
 
@@ -172,6 +189,7 @@ Append to README.md, ideally under "Release Process (for maintainers)" section. 
 
 Template at `templates/README-signing-section.md`. Substitutions:
 - `{{TARGET_NAME}}` → e.g. `CheICalMCP`
+- `{{SIGNING_IDENTIFIER}}` → the one fixed signing identifier (Step 3.2)
 - `{{NOTARY_PROFILE_DEFAULT}}` → e.g. `che-ical-mcp` (suggested name based on target lowercase)
 
 #### Step 3.6: CHANGELOG entry
@@ -241,7 +259,7 @@ so the human verification step has a tracking issue.
 ## Templates (in templates/)
 
 - `Entitlements.plist` — empty `<dict/>` plist
-- `sign-and-notarize.sh` — full script (from che-ical-mcp PR #44 c2d0db5; env-var driven, no hardcoded identity; `{{TARGET_NAME}}` placeholder in the default entitlements path)
+- `sign-and-notarize.sh` — full script (from che-ical-mcp PR #44 c2d0db5; env-var driven, no hardcoded identity; two placeholders: `{{TARGET_NAME}}` in the default entitlements path (#36), and the signing identifier `{{SIGNING_IDENTIFIER}}` (#107))
 - `build-script-step-3.5.sh` — bash snippet to insert into build-mcpb.sh / build-cli.sh
 - `Makefile-release-signed.snippet` — Make target snippet
 - `README-signing-section.md` — README subsection with `{{TARGET_NAME}}` placeholders
