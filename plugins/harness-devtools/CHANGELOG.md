@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `plugin-health`：Phase 3 的版本同步檢查遇到沒有 `version` 的 marketplace entry 會 `KeyError`，整段一行結果都印不出來。改用 `.get`，這種 entry 另外印一行「marketplace.json entry has no version」，其他 plugin 照常回報。這是 #26 列舉中的第 2 項，第 1、3–6、8、9 項未處理（#26）。
 - `mcp-sign-pipeline`：Step 3.2 裝進專案的 `scripts/sign-and-notarize.sh`，`ENTITLEMENTS` 的預設值寫死成 `Sources/CheICalMCP/Entitlements.plist`，而 Step 3.1 把 plist 放在 `Sources/$TARGET_NAME/`。target 不叫 `CheICalMCP` 的專案沒設 `ENTITLEMENTS` 就直接跑會停在「entitlements file not found」。模板改用 `{{TARGET_NAME}}`，Step 3.2 由 `cp` 改為 `sed` 代換；`TARGET_NAME` 是空的，或含英數與 `.` `_` `-` 以外的字元時，先停下不寫檔。已經用舊版裝好的專案不會自動更新，要重跑 Step 3.2 或手動改那一行（#36）。
+- `scripts/test-resolve-marketplace.sh`：不再讀執行它的機器上的 `~/Developer`。原本有八條斷言（`known marketplace → absolute path`、`macdoc resolves`、`discovers >= 20 marketplaces` 等）比對的是真實的 `$HOME/Developer` 底下的 checkout，機器上多一份同名 marketplace 的 clone、或根本沒有那些 repo，測試就失敗，與 resolver 無關。現在測試在暫存目錄建一個假的 `HOME`，裡面有每一種 checkout 形狀（aggregator、單一 plugin、兩層深且自報名稱與目錄名不同、同名巢狀、真的 linked git worktree、同一個 marketplace 的兩份獨立 checkout），所有斷言都對它跑；同名兩份 checkout 的案例只斷言「兩份都是候選、取第一個、有警告」，不斷言取到哪一個路徑。要檢查這台機器真實的 registry 時用 `RESOLVE_MARKETPLACE_TEST_LOCAL=1`，那一節的失敗標成 `[環境]`、不計入 FAIL，只有它失敗時 exit 3（#67、#77）。
 
 ## [3.0.0] - 2026-12-25
 
