@@ -5,13 +5,13 @@
 #   source "$CLAUDE_PLUGIN_ROOT/scripts/resolve-marketplace.sh"
 #
 #   resolve_marketplace_root che-plugin-devtools
-#   # → /Users/che/Developer/che-plugin-devtools
+#   # → ~/Developer/PsychQuantAgent/che-plugin-devtools
 #
 #   list_marketplaces
 #   # → one name per line
 #
 #   find_plugin_marketplace harness-devtools
-#   # → che-plugin-devtools|/Users/che/Developer/che-plugin-devtools|/Users/che/Developer/che-plugin-devtools/plugins/harness-devtools
+#   # → che-plugin-devtools|~/Developer/PsychQuantAgent/che-plugin-devtools|~/Developer/PsychQuantAgent/che-plugin-devtools/plugins/harness-devtools
 #   #   three fields since #18: name|root|plugin_dir — the third is the manifest's
 #   #   plugins[].source resolved against root (with a plugins/<name> fallback for
 #   #   entry-less / non-local / unreadable cases), never a bare layout guess

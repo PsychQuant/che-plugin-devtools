@@ -1,0 +1,24 @@
+{
+  "questions": [
+    {
+      "key": "launch_at_login",
+      "platforms": ["macOS"],
+      "type": "boolean",
+      "question": "要不要提供「登入時開啟」？",
+      "guidance": "選單列工具與需要常駐的工具建議提供；文件類與用完就關的 App 建議不提供。提供時預設關閉，由使用者在設定裡打開。",
+      "template": "launch-at-login",
+      "code_evidence": ["SMAppService.mainApp", "SMAppService.loginItem"]
+    },
+    {
+      "key": "distribution",
+      "platforms": ["iOS", "macOS"],
+      "type": "list",
+      "question": "要發布到哪裡？可以複選；都不選代表只裝在自己的裝置。",
+      "guidance": "iOS App 要給別人測試用 testflight。macOS App 要讓別人直接下載用 github-release，要走 App Store 或 TestFlight 用 testflight。",
+      "choices": [
+        { "value": "testflight", "label": "TestFlight", "platforms": ["iOS", "macOS"] },
+        { "value": "github-release", "label": "GitHub Release，公證後直接下載", "platforms": ["macOS"] }
+      ]
+    }
+  ]
+}
