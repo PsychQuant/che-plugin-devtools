@@ -738,6 +738,187 @@ assert_eq "kc: a manifest read that IS the last assignment still resolves (rush 
 assert_rc "partial: one readable pin + one unreadable sibling → rc 4" 4 plugin_binary_pin "$T/partial" "$T/partial/.claude-plugin/plugin.json"
 assert_eq "partial: prints the sources and NO value (never a plausible default)" "|binary_version,wrapper:b.sh" "$(plugin_binary_pin "$T/partial" "$T/partial/.claude-plugin/plugin.json")"
 
+
+echo
+echo "plugin_binary_pin — the wrapper's grep decides, and the loose shape rules are closed (#93, #94):"
+# Each fixture: <dir>/bin/w.sh + <dir>/.claude-plugin/plugin.json. _p93 <dir> <manifest-json> < wrapper
+_p93() { mkdir -p "$T/$1/bin" "$T/$1/.claude-plugin"; printf '%s\n' "$2" > "$T/$1/.claude-plugin/plugin.json"; cat > "$T/$1/bin/w.sh"; }
+_pin93() { plugin_binary_pin "$T/$1" "$T/$1/.claude-plugin/plugin.json"; }
+MAILW='REPO="a/m"
+DESIRED_VERSION=""
+if [[ -f "$PLUGIN_JSON" ]]; then
+    DESIRED_VERSION=$(grep -oE '"'"'"binary_version":[[:space:]]*"[^"]+"'"'"' "$PLUGIN_JSON" 2>/dev/null \
+        | head -1 | cut -d'"'"'"'"'"' -f4 || true)
+    if [[ -z "$DESIRED_VERSION" ]]; then
+        DESIRED_VERSION=$(grep -oE '"'"'"version":[[:space:]]*"[^"]+"'"'"' "$PLUGIN_JSON" 2>/dev/null \
+            | head -1 | cut -d'"'"'"'"'"' -f4 || true)
+    fi
+fi
+curl https://api.github.com/repos/$REPO/releases/tags/v$DESIRED_VERSION'
+# #93: the wrapper's grep needs `"binary_version":` with no space before the colon; this manifest has one, so the wrapper
+# falls back to "version" (2.0.0) while json.load sees binary_version 5.0.0
+printf '%s\n' "$MAILW" | _p93 g93space '{ "name": "r", "version": "2.0.0", "binary_version" : "5.0.0" }'
+# #93: `head -1` takes the FIRST match in the text — a nested "binary_version" comes before the top-level one
+printf '%s\n' "$MAILW" | _p93 g93nested '{ "name": "r", "meta": { "binary_version": "9.9.9" }, "binary_version": "5.0.0", "version": "2.0.0" }'
+# #93: grep and JSON agree that binary_version is absent and version is 2.0.0 → still resolves (the fallback is not rc 4)
+printf '%s\n' "$MAILW" | _p93 g93agree '{"name":"r","version":"2.0.0"}'
+# #93: `if grep -q '"binary_version"…:'` is true for a nested key that json.load does not see at the top level; the wrapper takes
+# the if-branch (its grep -o reads nothing and it refuses), the reader used to take the else key
+cat > "$T/g93q.w" <<'W'
+REPO="a/p"
+DESIRED_VERSION=""
+if [[ -f "$PLUGIN_JSON" ]]; then
+    if grep -qE '"binary_version"[[:space:]]*:' "$PLUGIN_JSON" 2>/dev/null; then
+        DESIRED_VERSION=$(grep -oE '"binary_version"[[:space:]]*:[[:space:]]*"[^"]+"' "$PLUGIN_JSON" 2>/dev/null \
+            | head -1 | sed -E 's/.*"([^"]+)"$/\1/' || true)
+        if [[ -z "$DESIRED_VERSION" ]]; then
+            run_existing_or_die "binary_version present in plugin.json but empty/malformed"
+        fi
+    else
+        DESIRED_VERSION=$(grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]+"' "$PLUGIN_JSON" 2>/dev/null \
+            | head -1 | sed -E 's/.*"([^"]+)"$/\1/' || true)
+    fi
+fi
+URL="https://github.com/$REPO/releases/download/v$DESIRED_VERSION/P"
+W
+_p93 g93q '{ "name": "p", "version": "2.0.0", "meta": { "binary_version": 1 } }' < "$T/g93q.w"
+_p93 g93qok '{ "name": "p", "version" : "2.0.0" }' < "$T/g93q.w"
+assert_eq "g93space: a space before the colon — the wrapper's grep misses binary_version, json.load does not → rc 4 naming the key" "|binary_version" "$(_pin93 g93space)"
+assert_rc "g93space: …rc 4" 4 _pin93 g93space
+assert_eq "g93nested: head -1 takes a nested binary_version first → grep and JSON disagree → rc 4" "|binary_version" "$(_pin93 g93nested)"
+assert_eq "g93agree: grep and JSON agree (binary_version absent, version 2.0.0) → the fallback key still resolves" "2.0.0|version" "$(_pin93 g93agree)"
+assert_eq "g93q: if grep -q KEY is true for a nested key json.load does not see → rc 4, not the else key" "|binary_version" "$(_pin93 g93q)"
+assert_eq "g93qok: grep -q KEY false and KEY absent, the else read's pattern allows a space before the colon → the else key" "2.0.0|version" "$(_pin93 g93qok)"
+# #94 point 1: `if [[ -f "$X" ]]` must test the manifest the read inside it uses
+_p93 g94exists '{ "name": "r", "version": "2.0.0", "binary_version": "0.4.0" }' <<'W'
+REPO="a/m"
+CFG="$HOME/.config/tool/override.json"
+DESIRED_VERSION=""
+if [[ -f "$CFG" ]]; then
+    DESIRED_VERSION=$(grep -oE '"binary_version":[[:space:]]*"[^"]+"' "$PLUGIN_JSON" 2>/dev/null | head -1 | cut -d'"' -f4 || true)
+fi
+curl https://api.github.com/repos/$REPO/releases/tags/v$DESIRED_VERSION
+W
+_p93 g94exists2 '{ "name": "r", "version": "2.0.0", "binary_version": "0.4.0" }' <<'W'
+REPO="a/m"
+OTHER_JSON="$HOME/elsewhere/.claude-plugin/plugin.json"
+DESIRED_VERSION=""
+if [[ -f "$OTHER_JSON" ]]; then
+    DESIRED_VERSION=$(grep -oE '"binary_version":[[:space:]]*"[^"]+"' "$PLUGIN_JSON" 2>/dev/null | head -1 | cut -d'"' -f4 || true)
+fi
+curl https://api.github.com/repos/$REPO/releases/tags/v$DESIRED_VERSION
+W
+_p93 g94existslit '{ "name": "r", "version": "2.0.0" }' <<'W'
+CFG="$HOME/.config/tool/override.json"
+if [[ -f "$CFG" ]]; then
+    DESIRED_VERSION="1.0.0"
+fi
+curl "https://github.com/o/r/releases/download/v$DESIRED_VERSION/X"
+W
+assert_eq "g94existslit: a literal pin inside if [[ -f \"\$CFG\" ]] (not the manifest) → rc 4" "|wrapper:w.sh" "$(_pin93 g94existslit)"
+assert_eq "g94exists: if [[ -f \"\$CFG\" ]] around the read, CFG is not the manifest → rc 4" "|wrapper:w.sh" "$(_pin93 g94exists)"
+assert_eq "g94exists2: if -f tests one plugin.json variable, the read uses another → rc 4" "|wrapper:w.sh" "$(_pin93 g94exists2)"
+# #94 point 2: grep -o without -E (BRE: the + in [^"]+ is a literal) and a pipeline with no extraction step
+_p93 g94bre '{ "name": "r", "version": "2.0.0", "binary_version": "0.4.0" }' <<'W'
+DESIRED_VERSION=$(grep -o '"binary_version":[[:space:]]*"[^"]+"' "$PLUGIN_JSON" | head -1 | cut -d'"' -f4)
+curl "https://github.com/o/r/releases/download/v$DESIRED_VERSION/X"
+W
+_p93 g94nocut '{ "name": "r", "version": "2.0.0", "binary_version": "0.4.0" }' <<'W'
+DESIRED_VERSION=$(grep -oE '"binary_version":[[:space:]]*"[^"]+"' "$PLUGIN_JSON" | head -1)
+curl "https://github.com/o/r/releases/download/v$DESIRED_VERSION/X"
+W
+_p93 g94brestar '{ "name": "r", "version": "2.0.0", "binaryVersion": "0.3.0" }' <<'W'
+DESIRED_VERSION=$(grep -o '"binaryVersion": *"[^"]*"' "$PLUGIN_JSON" | cut -d'"' -f4)
+curl "https://github.com/o/r/releases/download/v$DESIRED_VERSION/X"
+W
+assert_eq "g94bre: grep -o (BRE) with [^\"]+ reads nothing in the wrapper → rc 4 naming the key" "|binary_version" "$(_pin93 g94bre)"
+assert_eq "g94nocut: grep -oE | head -1 with no cut/sed leaves the whole match → rc 4 naming the key" "|binary_version" "$(_pin93 g94nocut)"
+assert_eq "g94brestar: grep -o whose pattern means the same in BRE and ERE still reads" "0.3.0|binaryVersion" "$(_pin93 g94brestar)"
+# #94 point 3: the line of a value is checked after the value too
+printf 'DESIRED_VERSION="1.0.0" true\ncurl "https://github.com/o/r/releases/download/v$DESIRED_VERSION/X"\n' | _p93 g94env '{ "name": "r", "version": "2.0.0" }'
+printf 'DESIRED_VERSION="1.0.0" &\ncurl "https://github.com/o/r/releases/download/v$DESIRED_VERSION/X"\n' | _p93 g94bg '{ "name": "r", "version": "2.0.0" }'
+printf 'DESIRED_VERSION="" ||\nDESIRED_VERSION="1.0.0"\ncurl "https://github.com/o/r/releases/download/v$DESIRED_VERSION/X"\n' | _p93 g94or '{ "name": "r", "version": "2.0.0" }'
+assert_eq "g94env: VAR=… true is a temporary environment, not an assignment → rc 4" "|wrapper:w.sh" "$(_pin93 g94env)"
+assert_eq "g94bg: VAR=… & runs in a background subshell → rc 4" "|wrapper:w.sh" "$(_pin93 g94bg)"
+assert_eq "g94or: VAR=\"\" || makes the next line its right operand → rc 4" "|wrapper:w.sh" "$(_pin93 g94or)"
+# #94 point 4: the same-line guard must be the whole prefix
+_p93 g94false '{ "name": "r", "version": "2.0.0" }' <<'W'
+DESIRED_VERSION=$(grep -oE '"binary_version":[[:space:]]*"[^"]+"' "$PLUGIN_JSON" | cut -d'"' -f4)
+false && [ -z "$DESIRED_VERSION" ] && DESIRED_VERSION=$(grep -oE '"version":[[:space:]]*"[^"]+"' "$PLUGIN_JSON" | cut -d'"' -f4)
+curl "https://github.com/o/r/releases/download/v$DESIRED_VERSION/X"
+W
+_p93 g94not '{ "name": "r", "version": "2.0.0" }' <<'W'
+DESIRED_VERSION=$(grep -oE '"binary_version":[[:space:]]*"[^"]+"' "$PLUGIN_JSON" | cut -d'"' -f4)
+! [ -z "$DESIRED_VERSION" ] && DESIRED_VERSION=$(grep -oE '"version":[[:space:]]*"[^"]+"' "$PLUGIN_JSON" | cut -d'"' -f4)
+curl "https://github.com/o/r/releases/download/v$DESIRED_VERSION/X"
+W
+assert_eq "g94false: false && [ -z … ] && VAR=… never runs → rc 4, not the fallback key" "|wrapper:w.sh" "$(_pin93 g94false)"
+assert_eq "g94not: ! [ -z … ] && VAR=… runs only when NOT empty → rc 4" "|wrapper:w.sh" "$(_pin93 g94not)"
+# #94 point 5: a tag variable built from DESIRED_VERSION must be exactly v$DESIRED_VERSION / $DESIRED_VERSION
+printf 'DESIRED_VERSION="1.0.0"\nTAG="v${DESIRED_VERSION}-beta"\ncurl "https://github.com/o/r/releases/download/$TAG/X"\n' | _p93 g94beta '{ "name": "r", "version": "2.0.0" }'
+printf 'DESIRED_VERSION="1.0.0"\nTAG="v$DESIRED_VERSION"\ncurl "https://github.com/o/r/releases/download/$TAG/X"\n' | _p93 g94tag '{ "name": "r", "version": "2.0.0" }'
+assert_eq "g94beta: TAG=\"v\${DESIRED_VERSION}-beta\" at the version position → rc 4, not 1.0.0" "|wrapper:w.sh" "$(_pin93 g94beta)"
+assert_eq "g94tag: TAG=\"v\$DESIRED_VERSION\" at the version position is still DESIRED_VERSION" "1.0.0|wrapper:w.sh" "$(_pin93 g94tag)"
+# review of #93: a manifest with CRLF (or lone CR) line ends. grep keeps the \r, so a pattern anchored with `$` misses
+# binary_version and the wrapper falls back to version (2.0.0); the reader must read the same bytes, not universal newlines
+cat > "$T/g93crlf.w" <<'W'
+DESIRED_VERSION=$(grep -oE '"binary_version": "[^"]+"$' "$PLUGIN_JSON" | head -1 | sed -E 's/.*"([^"]+)"$/\1/')
+if [[ -z "$DESIRED_VERSION" ]]; then
+    DESIRED_VERSION=$(grep -oE '"version": "[^"]+"' "$PLUGIN_JSON" | head -1 | cut -d'"' -f4)
+fi
+curl "https://github.com/o/r/releases/download/v$DESIRED_VERSION/X"
+W
+_p93 g93crlf '' < "$T/g93crlf.w"; printf '{\r\n  "name": "r",\r\n  "version": "2.0.0",\r\n  "binary_version": "5.0.0"\r\n}\r\n' > "$T/g93crlf/.claude-plugin/plugin.json"
+_p93 g93cr '' < "$T/g93crlf.w"; printf '{\r  "name": "r",\r  "version": "2.0.0",\r  "binary_version": "5.0.0"\r}\r' > "$T/g93cr/.claude-plugin/plugin.json"
+printf '%s\n' "$MAILW" | _p93 g93crlfok ''; printf '{\r\n  "name": "r",\r\n  "version": "2.0.0",\r\n  "binary_version": "5.0.0"\r\n}\r\n' > "$T/g93crlfok/.claude-plugin/plugin.json"
+assert_eq "g93crlf: CRLF manifest, \$-anchored binary_version pattern misses (grep keeps the \\r) → rc 4, not 5.0.0" "|binary_version" "$(_pin93 g93crlf)"
+assert_eq "g93cr: lone-CR manifest is one line to grep → the \$-anchored read misses → rc 4" "|binary_version" "$(_pin93 g93cr)"
+assert_eq "g93crlfok: CRLF manifest with an unanchored pattern still resolves" "5.0.0|binary_version" "$(_pin93 g93crlfok)"
+# review of #93: `,*?` is lazy in python but a greedy `,*` made optional in a POSIX grep: grep -o keeps the comma, so the
+# sed step leaves the whole match in DESIRED_VERSION. Stacked quantifiers are refused
+_p93 g93lazy '{ "name": "r", "version": "2.0.0", "binary_version": "5.0.0", "x": 1 }' <<'W'
+DESIRED_VERSION=$(grep -oE '"binary_version": "[^"]+",*?' "$PLUGIN_JSON" | head -1 | sed -E 's/.*"([^"]+)"$/\1/')
+curl "https://github.com/o/r/releases/download/v$DESIRED_VERSION/X"
+W
+assert_eq "g93lazy: ,*? (stacked quantifiers) → rc 4, not the lazy python reading 5.0.0" "|binary_version" "$(_pin93 g93lazy)"
+# review of #93: POSIX classes are ASCII in the translation; a UTF-8 locale also puts U+3000 in [:space:] → refused when the
+# manifest holds such a character, read as before when its non-ASCII text (中文) is outside the class
+printf '%s\n' "$MAILW" | _p93 g93wide '{ "name": "r", "description": "a　b", "version": "2.0.0", "binary_version": "5.0.0" }'
+printf '%s\n' "$MAILW" | _p93 g93cjk '{ "name": "r", "description": "中文說明", "version": "2.0.0", "binary_version": "5.0.0" }'
+assert_eq "g93wide: [[:space:]] pattern and a U+3000 in the manifest (locale-dependent class) → rc 4" "|binary_version" "$(_pin93 g93wide)"
+assert_eq "g93cjk: [[:space:]] pattern, non-ASCII text that is not a space → still resolves" "5.0.0|binary_version" "$(_pin93 g93cjk)"
+echo
+echo "plugin_binary_pin: a manifest that is not a regular file (#98):"
+# a FIFO with no writer: open() for reading blocks until a writer appears, so a reader that opens it hangs plugin-update.
+# The kc wrapper reads binaryVersion from the manifest, so the reader reaches the manifest. The watchdog is ONE python
+# process (no subshell, no child `sleep` left behind holding a pipe open): after 10 s it writes the marker file FIRST,
+# then keeps becoming the writer (O_RDWR | O_NONBLOCK, short hold, close) in a loop until it is killed, so a regression
+# ends with EOF instead of hanging the suite, even if the reader opens the FIFO more than once, and the marker fails
+# the "did not block" assertion
+mkdir -p "$T/fifo/.claude-plugin" "$T/fifo/bin"
+cp "$T/kc/bin/kc" "$T/fifo/bin/kc"
+mkfifo "$T/fifo/.claude-plugin/plugin.json"
+python3 -I -c '
+import os, sys, time
+time.sleep(10)
+open(sys.argv[2], "w").close()
+while True:
+    try:
+        fd = os.open(sys.argv[1], os.O_RDWR | os.O_NONBLOCK)
+        time.sleep(0.2)
+        os.close(fd)
+    except OSError:
+        pass
+    time.sleep(0.05)
+' "$T/fifo/.claude-plugin/plugin.json" "$T/fifo.fired" >/dev/null 2>&1 &
+FIFO_WD=$!
+FIFO_OUT=$(plugin_binary_pin "$T/fifo" "$T/fifo/.claude-plugin/plugin.json"); FIFO_RC=$?
+kill "$FIFO_WD" 2>/dev/null; wait "$FIFO_WD" 2>/dev/null
+if [ -e "$T/fifo.fired" ]; then FAIL=$((FAIL + 1)); echo "  ✗ fifo: the reader blocked on the FIFO manifest (the watchdog had to open it after 10 s)"
+else PASS=$((PASS + 1)); echo "  ✓ fifo: the reader returns without opening the FIFO manifest"; fi
+assert_eq "fifo: rc 4 (cannot tell), not 1 (no pin)" "4" "$FIFO_RC"
+assert_eq "fifo: prints the key the wrapper names and no value" "|binaryVersion" "$FIFO_OUT"
+
 echo
 echo "marketplace_entry_version:"
 assert_eq "entry with version"                       "1.4.0" "$(marketplace_entry_version "$T/mp" mcp)"

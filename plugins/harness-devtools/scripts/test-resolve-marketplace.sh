@@ -8,6 +8,14 @@
 # not use bash 4+ features (nameref, associative arrays). This mirrors the
 # doc-update-config.sh `local -n` bug: shebang says #!/bin/bash, macOS gives you
 # 3.2.57, and bash-4-only syntax fails silently mid-function.
+#
+# 這份測試不讀執行它的機器上的 ~/Developer（#67、#77）。所有斷言都在下面
+# 「fixture registry」建的假 HOME 底下跑，結果不取決於機器上有哪些 checkout，
+# 執行時間也不隨本機 marketplace 的數量增加。
+#
+# 要另外檢查「這台機器的 registry 解析得到」時：
+#   RESOLVE_MARKETPLACE_TEST_LOCAL=1 bash scripts/test-resolve-marketplace.sh
+# 那一節的失敗標成 [環境]，不計入 FAIL；單元測試全過而只有它失敗時 exit 3。
 
 set -u
 
@@ -40,19 +48,101 @@ assert_fails() {
 }
 
 # ---------------------------------------------------------------------------
+# Fixture registry (#67, #77)
+#
+# 一個假的 HOME，底下的 Developer/ 放這份測試需要的每一種 checkout 形狀。
+# HOME 在 source 之前就換掉，所以 resolver 的預設搜尋根（$HOME/Developer）、
+# 下面另開的 /bin/bash 與 zsh 子行程、以及 plugin_ctx_dir 的預設位置都落在
+# fixture 裡，不碰真實的家目錄。
+#
+#   che-plugin-devtools/            aggregator，plugins/harness-devtools 在這裡
+#   psychquant-claude-plugins/      aggregator
+#   sinica-claude-plugins/          aggregator
+#   che-claude-config/              外層 manifest，自報 che-local-plugins，source 指進子層
+#   che-claude-config/che-local-plugins/   子層 manifest，同名（外層的 subtree）
+#   che-claude-config_wt-demo/      che-claude-config 的 linked git worktree（不得被選中）
+#   macdoc/                         self-hosted 的單一 plugin marketplace（沒有 plugins/）
+#   bestASR-project/bestASR/        兩層深，自報的 name（bestasr）與目錄名不同
+#   two-checkouts/ 與 two-checkouts-idd-run/   同一個 marketplace 的兩份獨立 checkout
+REAL_HOME="$HOME"
+FX=$(mktemp -d)
+trap 'rm -rf "$FX"' EXIT
+FXD="$FX/Developer"
+
+# fx_manifest <checkout dir> <marketplace.json content>
+fx_manifest() {
+  mkdir -p "$1/.claude-plugin"
+  printf '%s\n' "$2" > "$1/.claude-plugin/marketplace.json"
+}
+# fx_plugin <plugin dir> <plugin name>
+fx_plugin() {
+  mkdir -p "$1/.claude-plugin"
+  printf '{ "name": "%s", "version": "0.0.1" }\n' "$2" > "$1/.claude-plugin/plugin.json"
+}
+
+fx_manifest "$FXD/che-plugin-devtools" '{ "name": "che-plugin-devtools", "plugins": [
+  { "name": "harness-devtools", "source": "./plugins/harness-devtools" },
+  { "name": "doc-guardian", "source": "./plugins/doc-guardian" } ] }'
+fx_plugin "$FXD/che-plugin-devtools/plugins/harness-devtools" harness-devtools
+fx_plugin "$FXD/che-plugin-devtools/plugins/doc-guardian" doc-guardian
+
+fx_manifest "$FXD/psychquant-claude-plugins" '{ "name": "psychquant-claude-plugins", "plugins": [
+  { "name": "fx-psy", "source": "./plugins/fx-psy" } ] }'
+fx_plugin "$FXD/psychquant-claude-plugins/plugins/fx-psy" fx-psy
+
+fx_manifest "$FXD/sinica-claude-plugins" '{ "name": "sinica-claude-plugins", "plugins": [
+  { "name": "fx-sinica", "source": "./plugins/fx-sinica" } ] }'
+fx_plugin "$FXD/sinica-claude-plugins/plugins/fx-sinica" fx-sinica
+
+fx_manifest "$FXD/che-claude-config" '{ "name": "che-local-plugins", "plugins": [
+  { "name": "fx-local", "source": "./che-local-plugins/plugins/fx-local" } ] }'
+fx_manifest "$FXD/che-claude-config/che-local-plugins" '{ "name": "che-local-plugins", "plugins": [
+  { "name": "fx-local", "source": "./plugins/fx-local" } ] }'
+fx_plugin "$FXD/che-claude-config/che-local-plugins/plugins/fx-local" fx-local
+
+fx_manifest "$FXD/macdoc" '{ "name": "macdoc", "plugins": [ { "name": "macdoc", "source": "./plugin" } ] }'
+fx_plugin "$FXD/macdoc/plugin" macdoc
+
+fx_manifest "$FXD/bestASR-project/bestASR" '{ "name": "bestasr", "plugins": [ { "name": "bestasr", "source": "./plugin" } ] }'
+fx_plugin "$FXD/bestASR-project/bestASR/plugin" bestasr
+
+fx_manifest "$FXD/two-checkouts" '{ "name": "fixture-two-checkouts", "plugins": [] }'
+fx_manifest "$FXD/two-checkouts-idd-run" '{ "name": "fixture-two-checkouts", "plugins": [] }'
+
+# che-claude-config 是真的 git repo，並有一個 linked worktree：worktree 帶著同一份
+# marketplace.json，是「同名多候選」裡唯一要全域排除的一種。
+# 使用者自己的 git 設定（簽章、hooks、template）不參與 fixture 的建立。
+fx_git() {
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    git -C "$FXD/che-claude-config" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@" 2>/dev/null
+}
+FX_WORKTREE=no
+if command -v git >/dev/null 2>&1 \
+   && fx_git init -q \
+   && fx_git add -A \
+   && fx_git commit -qm fixture \
+   && fx_git worktree add -q "$FXD/che-claude-config_wt-demo" -b wt-demo; then
+  FX_WORKTREE=yes
+fi
+
+export HOME="$FX"
+# ZDOTDIR 有設時，zsh 子行程會讀那裡的 .zshenv，而不是 fixture 的 HOME。
+unset MARKETPLACE_SEARCH_ROOT XDG_STATE_HOME ZDOTDIR
 
 echo "Loading resolve-marketplace.sh ..."
 # shellcheck source=./resolve-marketplace.sh
 source "$SCRIPT_DIR/resolve-marketplace.sh"
 
-# This repo's main checkout, wherever it lives. Derived from the git common dir, not
-# from SCRIPT_DIR: in a worktree the resolver returns the main checkout, not the worktree.
-THIS_REPO=$(dirname "$(cd "$SCRIPT_DIR" && cd "$(git rev-parse --git-common-dir)" && pwd)")
+echo
+echo "fixture registry (#67):"
+assert_eq "default search root is \$HOME/Developer of the fixture HOME, not the real one" \
+  "$FXD" "$MARKETPLACE_SEARCH_ROOT"
+assert_eq "the fixture has a linked git worktree of che-claude-config" "yes" "$FX_WORKTREE"
 
 echo
 echo "resolve_marketplace_root:"
 assert_eq "known marketplace → absolute path" \
-  "$THIS_REPO" \
+  "$HOME/Developer/che-plugin-devtools" \
   "$(resolve_marketplace_root che-plugin-devtools)"
 
 assert_eq "psychquant resolves" \
@@ -74,15 +164,15 @@ assert_fails "empty argument returns non-zero" \
 
 echo
 echo "list_marketplaces:"
-# **不斷言確切數字。** 這裡原本是 `assert_eq "lists 4 marketplaces" "4"` ——
+# 這裡原本是 `assert_eq "lists 4 marketplaces" "4"`，讀的是真實的 registry：
 # 它不只沒抓到 registry 的覆蓋率缺口，還把缺口鎖住：任何人加第 5 個 marketplace
-# 都會弄紅它。下界 + 「已知的都還在」才是這條該驗的東西。
-COUNT=$(list_marketplaces | grep -c .)
-if [ "$COUNT" -ge 4 ]; then
-    PASS=$((PASS + 1)); echo "  ✓ lists at least the four originally hardcoded (got $COUNT)"
-else
-    FAIL=$((FAIL + 1)); echo "  ✗ lists at least the four originally hardcoded"; echo "      actual: $COUNT"
-fi
+# 都會弄紅它。現在讀的是 fixture（#67），所以驗的是「原本硬編的四個都還列得出來」，
+# 不是數量。
+MISSING=""
+for mp in che-plugin-devtools psychquant-claude-plugins sinica-claude-plugins che-local-plugins; do
+  list_marketplaces | grep -qx "$mp" || MISSING="$MISSING $mp"
+done
+assert_eq "lists the four originally hardcoded" "" "$MISSING"
 
 # Every listed name must itself resolve — guards against a name being added to
 # the list but not to the case statement.
@@ -94,11 +184,10 @@ assert_eq "every listed marketplace resolves" "" "$ORPHANS"
 
 echo
 echo "find_plugin_marketplace:"
-# harness-devtools lives in this repo — the one certainty regardless of machine state.
 # 三元組（#18）：第三欄是 manifest `plugins[].source` 解析出的 plugin 目錄，
 # 不是 `$root/plugins/<name>` 的再約定。消費端用 IFS="|" read -r MP_NAME MP_ROOT PLUGIN_DIR。
 assert_eq "finds harness-devtools in che-plugin-devtools (name|root|plugin_dir)" \
-  "che-plugin-devtools|$THIS_REPO|$THIS_REPO/plugins/harness-devtools" \
+  "che-plugin-devtools|$HOME/Developer/che-plugin-devtools|$HOME/Developer/che-plugin-devtools/plugins/harness-devtools" \
   "$(find_plugin_marketplace harness-devtools)"
 
 assert_fails "unknown plugin returns non-zero" \
@@ -111,6 +200,7 @@ assert_fails "empty plugin name returns non-zero" \
 # 對每個名稱各呼叫一次 resolve_marketplace_root，而後者在同名多候選時會 warn ——
 # 於是查 macdoc 會噴出 che-apple-mail-mcp 的多重 checkout 警告。既有的 stderr 測試
 # 只涵蓋 **source 當下**，涵蓋不到呼叫時，所以這條是另一個軸。
+# fixture 裡 fixture-two-checkouts 有兩份獨立的 checkout，所以這條真的有警告可以漏出來。
 LOOKUP_NOISE=$(find_plugin_marketplace harness-devtools 2>&1 >/dev/null)
 assert_eq "find_plugin_marketplace emits no stderr" "" "$LOOKUP_NOISE"
 
@@ -135,14 +225,17 @@ assert_eq "macdoc resolves (was missing from the hardcoded case)" \
     "$HOME/Developer/macdoc" \
     "$(resolve_marketplace_root macdoc)"
 
-# 不斷言確切數字 —— 那正是舊測試 `lists 4 marketplaces` 犯的錯（它把缺口鎖住，
-# 任何人加第 5 個 marketplace 都會弄紅它）。下界即可。
-DISCOVERED=$(list_marketplaces | grep -c .)
-if [ "$DISCOVERED" -ge 20 ]; then
-    PASS=$((PASS + 1)); echo "  ✓ discovers >= 20 marketplaces (got $DISCOVERED)"
-else
-    FAIL=$((FAIL + 1)); echo "  ✗ discovers >= 20 marketplaces"; echo "      actual: $DISCOVERED"
-fi
+# name 來自 manifest 自報的值，不是目錄名；repo 可以在搜尋根底下兩層深。
+assert_eq "bestasr resolves two levels down, by its self-declared name" \
+    "$HOME/Developer/bestASR-project/bestASR" \
+    "$(resolve_marketplace_root bestasr)"
+
+# 對真實的 registry 不能斷言確切數字，那正是舊測試 `lists 4 marketplaces` 犯的錯
+# （它把缺口鎖住，任何人加第 5 個 marketplace 都會弄紅它）。fixture 是這份測試自己
+# 建的封閉集合，所以這裡比對整份清單：掃描多列或少列一個都看得到（#67）。
+assert_eq "discovers exactly the fixture's marketplaces (worktree and nested copy add no name)" \
+    "bestasr che-local-plugins che-plugin-devtools fixture-two-checkouts macdoc psychquant-claude-plugins sinica-claude-plugins" \
+    "$(list_marketplaces | tr '\n' ' ' | sed 's/ $//')"
 
 echo
 echo "name extraction is bounded to the top-level key:"
@@ -186,6 +279,11 @@ assert_eq "candidates keep the outer checkout" \
 
 # git worktree 帶著同一份 marketplace.json。選中它會讓 plugin-update 的 Phase 0.5
 # git gate 跑在 worktree 上 —— 正是 #16 要防的「gate 跑在錯的 repo 上」換一條路徑進來。
+# fixture 的 che-claude-config_wt-demo 是真的 linked worktree，manifest 也在（先確認這一點，
+# 否則下一條在 worktree 根本沒建出來時也會綠）。
+assert_eq "the worktree fixture carries the same manifest" \
+    "che-local-plugins" \
+    "$(_marketplace_name_of "$HOME/Developer/che-claude-config_wt-demo/.claude-plugin/marketplace.json")"
 assert_eq "candidates exclude git worktrees" \
     "" \
     "$(marketplace_candidates che-local-plugins | grep -c '_wt-' | sed 's/^0$//')"
@@ -195,6 +293,20 @@ assert_eq "candidates exclude git worktrees" \
 assert_eq "candidates are one per line, resolve_marketplace_root takes the first" \
     "$(marketplace_candidates che-plugin-devtools | head -1)" \
     "$(resolve_marketplace_root che-plugin-devtools)"
+
+# 同一個 marketplace 有兩份獨立的 checkout（#77：本機多了一份 macdoc 的工作用 clone）。
+# 取哪一份由 find 的列舉順序決定，所以不斷言是哪一個路徑：只斷言兩份都是候選、
+# 取到的是候選的第一個、而且有警告。
+TWO_CANDS=$(marketplace_candidates fixture-two-checkouts | sort | tr '\n' ' ' | sed 's/ $//')
+assert_eq "two distinct checkouts of one marketplace are both candidates" \
+    "$HOME/Developer/two-checkouts $HOME/Developer/two-checkouts-idd-run" \
+    "$TWO_CANDS"
+TWO_PICK=$(resolve_marketplace_root fixture-two-checkouts 2>/dev/null)
+assert_eq "…resolve_marketplace_root takes the first candidate" \
+    "$(marketplace_candidates fixture-two-checkouts | head -1)" \
+    "$TWO_PICK"
+TWO_WARN=$(resolve_marketplace_root fixture-two-checkouts 2>&1 >/dev/null | grep -c "fixture-two-checkouts")
+assert_eq "…and warns on stderr instead of picking silently" "1" "$TWO_WARN"
 
 echo
 echo "marketplace layout independence:"
@@ -788,7 +900,7 @@ echo "zsh compatibility (#16):"
 if command -v zsh >/dev/null 2>&1; then
   ZSH_HIT=$(zsh -c "source '$SCRIPT_DIR/resolve-marketplace.sh' && find_plugin_marketplace harness-devtools" 2>/dev/null)
   assert_eq "sourcing under zsh finds harness-devtools (three fields)" \
-    "che-plugin-devtools|$THIS_REPO|$THIS_REPO/plugins/harness-devtools" \
+    "che-plugin-devtools|$HOME/Developer/che-plugin-devtools|$HOME/Developer/che-plugin-devtools/plugins/harness-devtools" \
     "$ZSH_HIT"
 
   ZSH_COUNT=$(zsh -c "source '$SCRIPT_DIR/resolve-marketplace.sh' && list_marketplaces | wc -l" 2>/dev/null | tr -d ' ')
@@ -802,7 +914,41 @@ else
   echo "  ⊘ zsh not on PATH — skipped (這台機器不是 macOS 預設環境?)"
 fi
 
+# ---------------------------------------------------------------------------
+# 這台機器的 registry（opt-in，#67）
+#
+# 上面的斷言都不讀真實的 ~/Developer。這一節只在明確要求時才跑，檢查的是機器的
+# 狀態（有哪些 checkout、manifest 寫得對不對），不是 resolver 的邏輯：失敗標成
+# [環境]，不計入 FAIL。
+ENV_FAIL=0
+if [ "${RESOLVE_MARKETPLACE_TEST_LOCAL:-0}" = 1 ]; then
+  echo
+  echo "local registry ($REAL_HOME/Developer) — 環境檢查，不是單元測試:"
+  env_check() {
+    if [ "$2" = "$3" ]; then echo "  ✓ $1"
+    else ENV_FAIL=$((ENV_FAIL + 1)); echo "  ✗ [環境] $1"; echo "      expected: '$2'"; echo "      actual:   '$3'"; fi
+  }
+  MARKETPLACE_SEARCH_ROOT="$REAL_HOME/Developer"
+  LOCAL_COUNT=$(list_marketplaces | grep -c .)
+  env_check "at least one marketplace is discovered (got $LOCAL_COUNT)" "yes" "$([ "$LOCAL_COUNT" -ge 1 ] && echo yes || echo no)"
+  LOCAL_ORPHANS=""
+  for mp in $(list_marketplaces); do
+    resolve_marketplace_root "$mp" >/dev/null 2>&1 || LOCAL_ORPHANS="$LOCAL_ORPHANS $mp"
+  done
+  env_check "every listed marketplace resolves" "" "$LOCAL_ORPHANS"
+  LOCAL_DUPS=""
+  for mp in $(list_marketplaces); do
+    [ "$(marketplace_candidates "$mp" | grep -c .)" -gt 1 ] && LOCAL_DUPS="$LOCAL_DUPS $mp"
+  done
+  [ -z "$LOCAL_DUPS" ] || echo "  ℹ 有多份獨立 checkout 的 marketplace（resolver 取第一份並警告）:$LOCAL_DUPS"
+  env_check "harness-devtools is found in a che-plugin-devtools checkout" \
+    "che-plugin-devtools" "$(find_plugin_marketplace harness-devtools 2>/dev/null | cut -d'|' -f1)"
+  MARKETPLACE_SEARCH_ROOT="$HOME/Developer"
+fi
+
 echo
 echo "─────────────────────────────"
 echo "PASS: $PASS   FAIL: $FAIL"
+[ "$ENV_FAIL" -eq 0 ] || echo "環境檢查失敗: $ENV_FAIL（這台機器的 registry，不是 resolver 的回歸）"
 [ "$FAIL" -eq 0 ] || exit 1
+[ "$ENV_FAIL" -eq 0 ] || exit 3
