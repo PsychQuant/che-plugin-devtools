@@ -1,16 +1,22 @@
 # harness-devtools
 
-Claude Code 開發工具鏈 — plugin / MCP server / CLI 的完整發布管道。
+harness-devtools 2.11.0 提供 29 個 Claude Code 技能，協助開發者建置、發布與更新工具。
 
-## What is this?
+## 安裝
 
-一個問題的三種形狀：**「我寫了一個工具，怎麼把它發布出去？」**
+在 Claude Code 輸入以下指令。
 
-- 寫的是 **Claude Code plugin** → `plugin-*` skills
-- 寫的是 **MCP server**（Swift / Python / TypeScript）→ `mcp-*` skills
-- 寫的是 **Swift CLI 工具** → `cli-*` skills
+```text
+/plugin install harness-devtools --marketplace PsychQuantAgent/che-plugin-devtools
+```
 
-三者共用同一套發布觀念（版本 bump → build → sign → GitHub Release → marketplace 同步 → 安裝驗證），差別只在產物型態。
+## 選擇技能
+
+- **iOS／macOS App** 的專案建立與產品決定使用 [app-create](skills/app-create/SKILL.md)，上傳 TestFlight 使用 [app-testflight](skills/app-testflight/SKILL.md)。macOS App 公證後公開下載使用 [app-deploy](skills/app-deploy/SKILL.md)，更新已安裝的 App 使用 [app-update](skills/app-update/SKILL.md)。
+- **Claude Code 外掛**使用 `plugin-*` 系列。
+- **MCP server** 使用 `mcp-*` 系列。
+- **Swift 命令列工具**使用 `cli-*` 系列。
+- **建立技能**使用 `skill-create`。
 
 ## 為什麼是一個 plugin 而不是三個
 
@@ -29,7 +35,7 @@ Claude Code 開發工具鏈 — plugin / MCP server / CLI 的完整發布管道�
 
 ## 先看這個：哪個 skill、什麼順序
 
-下面的表把 25 個 skill 逐條列出，但**逐條列表答不出「現在該跑哪一個」**——
+下面的表把 29 個 skill 逐條列出，但**逐條列表答不出「現在該跑哪一個」**——
 而選錯的代價不對稱：`plugin-update` 對一個還沒上架的 plugin 會走進錯誤的 repo
 （#16）。
 
@@ -66,6 +72,23 @@ binary（che-telegram-mcp 兩支 wrapper），Phase 1.5 與 Phase 5 逐 wrapper 
 `ASSET_NAME=` / `BINARY_NAME=`），release 以 `v<pin>` tag 查。
 
 ## Skills
+
+### iOS／macOS App
+
+| Skill | 用途 |
+|---|---|
+| [`/harness-devtools:app-create`](skills/app-create/SKILL.md) | 建立 SwiftUI App 專案（iOS、macOS 或兩者），並把「要不要登入時開啟」「要發布到哪裡」這類決定記在 `app-decisions.json`。也能替既有的 App 補問。 |
+| [`/harness-devtools:app-testflight`](skills/app-testflight/SKILL.md) | 檢查組建編號、匯出並上傳 App Store Connect，等到處理完成。macOS 版還沒有實際上傳過。 |
+| [`/harness-devtools:app-deploy`](skills/app-deploy/SKILL.md) | 將 macOS App 簽章、公證、打包，發布到 GitHub Release，再下載回來核對。 |
+| [`/harness-devtools:app-update`](skills/app-update/SKILL.md) | 安裝時取代舊版，保留設定，啟動失敗時回復。 |
+
+`app-create` 需要 Xcode；建立新專案另需 [XcodeGen](https://github.com/yonaskolb/XcodeGen)（`brew install xcodegen`）。共用程式是 [`app-tools`](app-tools)，第一次使用時在你的 Mac 上編譯，約一分鐘。範本在 [`templates/app`](templates/app)。
+
+只要實作與測試時，可輸入 `/harness-devtools:app-update 讓安裝程式自動取代已安裝的舊版，只在暫存目錄驗證。`
+
+要公開發布時，可輸入 `/harness-devtools:app-deploy 將新版送 Apple 公證並發布到 GitHub。`
+
+[發行與下載驗證](skills/app-deploy/references/distribution.md) 提供單一 App 及內含 App 的安裝程式兩種用法。`app-testflight` 需要 App Store Connect 的團隊 API 金鑰。
 
 ### Plugin 生命週期
 
@@ -130,10 +153,10 @@ binary（che-telegram-mcp 兩支 wrapper），Phase 1.5 與 Phase 5 逐 wrapper 
 source scripts/resolve-marketplace.sh
 
 resolve_marketplace_root che-plugin-devtools
-# → ~/Developer/che-plugin-devtools
+# → ~/Developer/PsychQuantAgent/che-plugin-devtools
 
 find_plugin_marketplace harness-devtools
-# → che-plugin-devtools|~/Developer/che-plugin-devtools|~/Developer/che-plugin-devtools/plugins/harness-devtools
+# → che-plugin-devtools|~/Developer/PsychQuantAgent/che-plugin-devtools|~/Developer/PsychQuantAgent/che-plugin-devtools/plugins/harness-devtools
 #   三欄（#18）：第三欄是 manifest plugins[].source 解析出的 plugin 目錄
 
 resolve_plugin_dir ~/Developer/che-keychain che-keychain

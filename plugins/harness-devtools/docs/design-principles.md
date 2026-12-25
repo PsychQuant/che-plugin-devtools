@@ -197,6 +197,23 @@ mcp-tools/
 | 開發流程 | `mcp-*` | mcp-deploy, mcp-install |
 | 除錯工具 | 動詞 | diagnose, debug, test |
 
+#### `app-*` 的邊界
+
+`app-*` 管 iOS 與 macOS App，以發布管道分 skill，不以平台分：同一個 target 可以同時支援兩個平台，用平台當前綴會讓它沒有歸屬。五條規則：
+
+1. 共用的是程式（`app-tools/`）與範本（`templates/app/`），不是 skill；`app-*` 之間不互相呼叫。
+2. `app-*` 對系列以外只依賴 `scripts/release-tag.sh`。
+3. App 專案自己的 skill 呼叫 `app-*`，不能反過來；專案專屬的步驟留在專案。
+4. 能從 Xcode 專案讀到的，不另存一份。
+5. 每個 skill 各有自己的 spec。
+
+獨立成另一個 plugin 時，要搬的是 `skills/app-*`、`app-tools/`（含測試）、`templates/app/` 與 `scripts/release-tag.sh`。
+
+兩種拆分，各有條件：
+
+- 同一個發布管道裡，兩個平台有一半以上的步驟不同時，才把那個 skill 拆成兩個。
+- `app-*` 達到五個，或有人只想安裝這一類時，才獨立成另一個 plugin。
+
 #### 名字從「使用者會打什麼」出發
 
 前綴管領域，前綴之後的部分管使用者怎麼叫它。skill 與 plugin 的名字都適用同一條判準：
