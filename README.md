@@ -48,13 +48,15 @@ bash    plugins/harness-devtools/scripts/test-check-skill-creator.sh     # 37（
 bash    plugins/harness-devtools/scripts/test-validate-skill-input.sh    # 64
 bash    plugins/harness-devtools/scripts/test-skill-create-snippets.sh   # 27（bash 下跑 SKILL.md 的區塊）
 bash    plugins/harness-devtools/scripts/test-skill-create-snippets.sh zsh  # 27（zsh 下跑同一批區塊）
+bash    plugins/harness-devtools/scripts/test-sign-pipeline-snippets.sh  # 28（跑 mcp-sign-pipeline Step 3.2 的區塊與裝好的腳本；不簽章、不公證）
 bash    plugins/harness-devtools/scripts/test-resolve-mcp-project.sh     # 31
 bash    plugins/harness-devtools/scripts/test-plugin-binary-meta.sh      # 214
 bash    plugins/harness-devtools/scripts/test-plugin-update-fences.sh    # 452（約 2 分鐘）
 bash    plugins/harness-devtools/scripts/test-release-tag.sh             # 200
 bash    plugins/harness-devtools/scripts/test-deploy-tag-fences.sh       # 133
+bash    plugins/harness-devtools/scripts/test-plugin-health-snippets.sh  # 16（在暫存的 marketplace 上跑 plugin-health Phase 3 的區塊）
 bash    plugins/doc-guardian/scripts/test-doc-update-config.sh           # 20
-python3 plugins/doc-guardian/scripts/test-validate-changelog.py          # 11
+python3 plugins/doc-guardian/scripts/test-validate-changelog.py          # 13
 
 # 引用完整性（文件裡的 /plugin:skill 是否都真的存在）
 bash plugins/harness-devtools/scripts/check-skill-references.sh

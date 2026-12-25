@@ -183,5 +183,33 @@ class RegressionTests(unittest.TestCase):
             json.loads(out)  # raises if stdout got polluted
 
 
+class DogfoodTests(unittest.TestCase):
+    """This repo's own CHANGELOGs must pass the check the README tells people to run.
+
+    #78: harness-devtools' CHANGELOG carried two non-KAC `###` headings on main, so
+    the documented dogfooding command already exited 2 — and a new violation would
+    have hidden behind the two known ones. Only the KAC count is asserted, not the
+    exit code: version sync legitimately drifts for a moment in the middle of a
+    release bump, a section heading never does.
+    """
+
+    REPO_PLUGINS = Path(__file__).resolve().parent.parent.parent
+
+    def _kac_violations(self, plugin):
+        plugin_dir = self.REPO_PLUGINS / plugin
+        if not (plugin_dir / "CHANGELOG.md").is_file():
+            self.skipTest(f"{plugin} is not next to this plugin (standalone install)")
+        _code, out, err = run_cli(str(plugin_dir))
+        return json.loads(out)["kac_violation_count"], err
+
+    def test_doc_guardian_changelog_has_no_kac_violations(self):
+        count, err = self._kac_violations("doc-guardian")
+        self.assertEqual(count, 0, err)
+
+    def test_harness_devtools_changelog_has_no_kac_violations(self):
+        count, err = self._kac_violations("harness-devtools")
+        self.assertEqual(count, 0, err)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
