@@ -23,7 +23,8 @@
 #                                               #   every distinct source in row order (two wrappers sharing one literal pin → two sources);
 #                                               #   rc 0 every pinned wrapper agrees / 1 no wrapper has a pin / 2 wrappers disagree (first printed)
 #                                               #   / 4 some downloading wrapper's pin cannot be read (an unrecognised shape, missing / illegal key
-#                                               #     value, moving ref), or a hooks/ row next to bin/ carries a pin of its own — prints
+#                                               #     value, moving ref, a manifest that is not a regular file — never opened, #98), or a
+#                                               #     hooks/ row next to bin/ carries a pin of its own — prints
 #                                               #     "|src[,src…]" with NO value, even if a sibling wrapper's pin is readable
 #   plugin_binary_repo <dir>                    # owner/repo from the DOWNLOADING wrapper files (bin/ when any exist, else hooks/ — a
 #                                               #   check hook can never re-point a plugin that has a bin/ wrapper). PER DOWNLOAD SITE: the
@@ -279,7 +280,7 @@ _pbm_core() {
 # DESIRED_VERSION, a repo variable overwritten later) and R11 closes them with the same rule. R12 replaces indentation with a
 # keyword block stack, accepts a manifest read only as the exact corpus pipeline over the plugin manifest, and treats every
 # version position it cannot read (an unknown token, a `gh release download <tag>`, a URL split over lines) as "cannot tell".
-import json, re, sys
+import json, os, re, sys
 
 KEY_RE = re.compile(r'"(binary_version|binaryVersion|version)"[^"]*:')
 VER_OK = re.compile(r'^[0-9A-Za-z.+-]+$')
@@ -777,6 +778,8 @@ def mode_pin(path, manifest, rel_re):
         if not manifest:
             print('|%s' % first_key); return 4
         if data is None:
+            if not os.path.isfile(manifest):    # a FIFO, device or directory is not opened: a FIFO with no writer blocks open() (#98)
+                print('|%s' % first_key); return 4
             try:
                 text = open(manifest, encoding='utf-8', newline='').read()   # keep a \r: grep keeps it (#93)
                 data = json.loads(text)

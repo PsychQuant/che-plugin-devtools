@@ -888,6 +888,38 @@ printf '%s\n' "$MAILW" | _p93 g93cjk '{ "name": "r", "description": "中文說�
 assert_eq "g93wide: [[:space:]] pattern and a U+3000 in the manifest (locale-dependent class) → rc 4" "|binary_version" "$(_pin93 g93wide)"
 assert_eq "g93cjk: [[:space:]] pattern, non-ASCII text that is not a space → still resolves" "5.0.0|binary_version" "$(_pin93 g93cjk)"
 echo
+echo "plugin_binary_pin: a manifest that is not a regular file (#98):"
+# a FIFO with no writer: open() for reading blocks until a writer appears, so a reader that opens it hangs plugin-update.
+# The kc wrapper reads binaryVersion from the manifest, so the reader reaches the manifest. The watchdog is ONE python
+# process (no subshell, no child `sleep` left behind holding a pipe open): after 10 s it writes the marker file FIRST,
+# then keeps becoming the writer (O_RDWR | O_NONBLOCK, short hold, close) in a loop until it is killed, so a regression
+# ends with EOF instead of hanging the suite, even if the reader opens the FIFO more than once, and the marker fails
+# the "did not block" assertion
+mkdir -p "$T/fifo/.claude-plugin" "$T/fifo/bin"
+cp "$T/kc/bin/kc" "$T/fifo/bin/kc"
+mkfifo "$T/fifo/.claude-plugin/plugin.json"
+python3 -I -c '
+import os, sys, time
+time.sleep(10)
+open(sys.argv[2], "w").close()
+while True:
+    try:
+        fd = os.open(sys.argv[1], os.O_RDWR | os.O_NONBLOCK)
+        time.sleep(0.2)
+        os.close(fd)
+    except OSError:
+        pass
+    time.sleep(0.05)
+' "$T/fifo/.claude-plugin/plugin.json" "$T/fifo.fired" >/dev/null 2>&1 &
+FIFO_WD=$!
+FIFO_OUT=$(plugin_binary_pin "$T/fifo" "$T/fifo/.claude-plugin/plugin.json"); FIFO_RC=$?
+kill "$FIFO_WD" 2>/dev/null; wait "$FIFO_WD" 2>/dev/null
+if [ -e "$T/fifo.fired" ]; then FAIL=$((FAIL + 1)); echo "  ✗ fifo: the reader blocked on the FIFO manifest (the watchdog had to open it after 10 s)"
+else PASS=$((PASS + 1)); echo "  ✓ fifo: the reader returns without opening the FIFO manifest"; fi
+assert_eq "fifo: rc 4 (cannot tell), not 1 (no pin)" "4" "$FIFO_RC"
+assert_eq "fifo: prints the key the wrapper names and no value" "|binaryVersion" "$FIFO_OUT"
+
+echo
 echo "marketplace_entry_version:"
 assert_eq "entry with version"                       "1.4.0" "$(marketplace_entry_version "$T/mp" mcp)"
 assert_eq "entry without version → empty"            "" "$(marketplace_entry_version "$T/mp" kc)"
