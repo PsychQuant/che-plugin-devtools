@@ -10,6 +10,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `scripts/plugin-binary-meta.sh`：`plugin_binary_pin` 讀 manifest 前先確認它是一般檔案（#98）。原本 wrapper 從 manifest 讀 pin 時，內嵌的讀取器直接 `open()` manifest；路徑是沒有寫入端的 FIFO 時 `open()` 會卡住，`plugin-update` 跟著停住。現在 FIFO、裝置、目錄都不開，回 rc 4（判不出），只印 wrapper 點名的 key、不印值。`scripts/test-plugin-binary-meta.sh` 加 3 條斷言（含 10 秒看門狗，退化時測試失敗而不是卡住）。
 
+## [2.11.0] - 2026-12-24
+
+### Added
+
+- 新增 `/harness-devtools:app-deploy`：將 macOS App 簽章、公證、附票證、打包成 ZIP，發布到 GitHub Release，再下載回來核對。送公證與公開發布都要使用者點名或確認。
+- 新增 `/harness-devtools:app-testflight`：檢查版本與組建編號、匯出、上傳 App Store Connect，等到處理完成。macOS 走同一套流程，但還沒有實際上傳過。
+- `app-tools` 新增 `sign`（依清單由內而外簽章）、`notarize`（中斷後接續原送件，不重送）、`verify-zip` 與 `testflight`（`preflight`、`export`、`upload`、`status`）。
+
+### Changed
+
+- `app-update` 只管安裝與更新，發布的說明移到 `app-deploy`。
+- ZIP 驗證另外拒絕 ZIP64、加密、重複檔名，以及檔案標頭和目錄紀錄不一致的壓縮檔。
+
+### Removed
+
+- **BREAKING**：移除 `skills/app-update/scripts/verify-app-zip.sh`，改用 `app-tools verify-zip`，不再需要 Python。引數對應：第 1 到 5 個是 `--zip`、`--sha256`、`--team`、`--bundle-id`、`--version`，第 6 到 8 個是 `--nested`、`--nested-bundle-id`、`--nested-version`。結束碼由 64／1 改為 2（引數錯誤）／5（檢查沒過）。
+
+## [2.10.0] - 2026-12-24
+
+### Added
+
+- 新增 `/harness-devtools:app-create`：建立 iOS、macOS 或兩者皆支援的 SwiftUI App 專案，並把產品決定（要不要「登入時開啟」、要發布到哪裡）連同原因與日期記在 App 根目錄的 `app-decisions.json`。同一題只問一次，也能替既有的 App 補問。
+- 新增 `app-tools`，沒有外部相依的 Swift package：`decisions` 讀寫決定並核對程式是否一致，`project-info` 從 Xcode 讀取版本與平台，`new-project` 以 XcodeGen 產生專案。
+- 新增 `templates/app`：題目目錄、專案骨架，以及以系統狀態為準的「登入時開啟」開關。
+- `docs/design-principles.md` 寫明 `app-*` 的邊界規則、搬動範圍與拆分條件。
+
+### Changed
+
+- repo 由 `PsychQuant` 移到 `PsychQuantAgent` 組織；安裝說明與連結改用新網址，marketplace 名稱不變。
+- `test-resolve-marketplace.sh` 改從 git 推算本 repo 的位置，不再假設它直接放在 `~/Developer` 底下。
+
+## [2.9.0] - 2026-12-20
+
+### Added
+
+- 新增 `/harness-devtools:app-update`，涵蓋 macOS App 原位更新、重複執行的下載副本、保留設定、失敗回復及公證發布。依使用者授權區分開發測試、實際安裝與公開發布（#105）。
+- 新增 `verify-app-zip.sh`。在暫存目錄驗證單一 App 或內含 App 的安裝程式，核對 SHA-256、開發團隊、識別碼、版本、簽章、公證票證與 Gatekeeper 結果，全程不啟動下載的程式。
+
 ## [2.8.0] - 2026-12-19
 
 **發版摘要**：`plugin-update` 認得放在搜尋根底下三層深的 marketplace（例如 `che-mcps/mcps/<server>/`），找不到時說明搜尋的範圍與怎麼放寬（#85、#91）。
