@@ -45,10 +45,14 @@ echo "Loading resolve-marketplace.sh ..."
 # shellcheck source=./resolve-marketplace.sh
 source "$SCRIPT_DIR/resolve-marketplace.sh"
 
+# This repo's main checkout, wherever it lives. Derived from the git common dir, not
+# from SCRIPT_DIR: in a worktree the resolver returns the main checkout, not the worktree.
+THIS_REPO=$(dirname "$(cd "$SCRIPT_DIR" && cd "$(git rev-parse --git-common-dir)" && pwd)")
+
 echo
 echo "resolve_marketplace_root:"
 assert_eq "known marketplace → absolute path" \
-  "$HOME/Developer/che-plugin-devtools" \
+  "$THIS_REPO" \
   "$(resolve_marketplace_root che-plugin-devtools)"
 
 assert_eq "psychquant resolves" \
@@ -94,7 +98,7 @@ echo "find_plugin_marketplace:"
 # 三元組（#18）：第三欄是 manifest `plugins[].source` 解析出的 plugin 目錄，
 # 不是 `$root/plugins/<name>` 的再約定。消費端用 IFS="|" read -r MP_NAME MP_ROOT PLUGIN_DIR。
 assert_eq "finds harness-devtools in che-plugin-devtools (name|root|plugin_dir)" \
-  "che-plugin-devtools|$HOME/Developer/che-plugin-devtools|$HOME/Developer/che-plugin-devtools/plugins/harness-devtools" \
+  "che-plugin-devtools|$THIS_REPO|$THIS_REPO/plugins/harness-devtools" \
   "$(find_plugin_marketplace harness-devtools)"
 
 assert_fails "unknown plugin returns non-zero" \
@@ -238,6 +242,81 @@ assert_eq "plugins/-bearing candidate wins among genuinely distinct checkouts" \
 
 MARKETPLACE_SEARCH_ROOT="$SAVED_ROOT"
 rm -rf "$LAYOUT_TMP"
+
+echo
+echo "search depth (#85) — a checkout three levels down is indexed:"
+
+# che-mcps 這個 umbrella 把 server 放在 che-mcps/mcps/<server>/，manifest 在搜尋根底下
+# 第 5 層。原本的 -maxdepth 4 只到兩層深的 checkout，這種 checkout 從來不在索引裡，
+# plugin-update 的 Step 0.1 就認不出使用者所在的那一份。
+DEPTH_TMP=$(mktemp -d)
+# depth_mp <checkout dir> <marketplace name>：單一 plugin 的 marketplace（source ./plugin）
+depth_mp() {
+  mkdir -p "$1/.claude-plugin" "$1/plugin/.claude-plugin"
+  printf '{ "name": "%s", "plugins": [ { "name": "%s", "source": "./plugin" } ] }\n' "$2" "$2" > "$1/.claude-plugin/marketplace.json"
+  printf '{ "name": "%s", "version": "0.0.1" }\n' "$2" > "$1/plugin/.claude-plugin/plugin.json"
+}
+depth_mp "$DEPTH_TMP/che-mcps/mcps/fx-ical-mcp" fx-ical-mcp          # 三層深
+depth_mp "$DEPTH_TMP/clones/fx-ical-mcp" fx-ical-mcp                 # 同一個 marketplace 的另一份 clone，兩層深
+depth_mp "$DEPTH_TMP/a/b/c/fx-too-deep" fx-too-deep                  # 四層深：仍然不收
+depth_mp "$DEPTH_TMP/che-mcps/mcps/node_modules" fx-in-node-modules  # 被 prune 的目錄名，在第三層
+depth_mp "$DEPTH_TMP/che-mcps/.build/fx-in-build" fx-in-build        # 被 prune 的目錄底下
+# 第 5 層的 marketplace.json，但不在 checkout 的 .claude-plugin/ 正下方：不是 manifest
+mkdir -p "$DEPTH_TMP/x/y/.claude-plugin/sub"
+printf '{ "name": "fx-not-a-manifest", "plugins": [] }\n' > "$DEPTH_TMP/x/y/.claude-plugin/sub/marketplace.json"
+
+SAVED_ROOT="$MARKETPLACE_SEARCH_ROOT"
+MARKETPLACE_SEARCH_ROOT="$DEPTH_TMP"
+
+assert_eq "three levels down: both checkouts are candidates (the deep one and the two-level clone)" \
+    "$DEPTH_TMP/che-mcps/mcps/fx-ical-mcp $DEPTH_TMP/clones/fx-ical-mcp" \
+    "$(marketplace_candidates fx-ical-mcp | sort | tr '\n' ' ' | sed 's/ $//')"
+
+# Step 0.1 用 plugin_holders 的清單對 cwd 消歧：使用者所在的那一份必須在清單裡
+assert_eq "three levels down: plugin_holders lists the deep checkout with its plugin dir" \
+    "fx-ical-mcp|$DEPTH_TMP/che-mcps/mcps/fx-ical-mcp|$DEPTH_TMP/che-mcps/mcps/fx-ical-mcp/plugin" \
+    "$(plugin_holders fx-ical-mcp | grep -F "|$DEPTH_TMP/che-mcps/mcps/fx-ical-mcp|")"
+
+assert_eq "the index lists exactly the reachable names (four levels down, pruned names and a non-manifest marketplace.json are not indexed)" \
+    "fx-ical-mcp" \
+    "$(list_marketplaces | tr '\n' ' ' | sed 's/ $//')"
+
+# 只有三層深的那一份時：唯一的候選，沒有警告
+rm -rf "$DEPTH_TMP/clones"
+DEPTH_ERR=$(resolve_marketplace_root fx-ical-mcp 2>&1 >/dev/null)
+assert_eq "three levels down, the only checkout: resolves" \
+    "$DEPTH_TMP/che-mcps/mcps/fx-ical-mcp" \
+    "$(resolve_marketplace_root fx-ical-mcp 2>/dev/null)"
+assert_eq "…with no stderr" "" "$DEPTH_ERR"
+assert_eq "…and find_plugin_marketplace yields name|root|plugin_dir" \
+    "fx-ical-mcp|$DEPTH_TMP/che-mcps/mcps/fx-ical-mcp|$DEPTH_TMP/che-mcps/mcps/fx-ical-mcp/plugin" \
+    "$(find_plugin_marketplace fx-ical-mcp)"
+
+# 搜尋根帶結尾斜線、或含 glob 字元時，剪枝的 pattern 仍須比對得到搜尋根本身；結果必須一樣
+# （fixture 裡第 5 層那個不是 manifest 的 marketplace.json，只有剪枝生效時才不會出現）
+MARKETPLACE_SEARCH_ROOT="$DEPTH_TMP/"
+assert_eq "search root with a trailing slash: same answer" \
+    "fx-ical-mcp" "$(list_marketplaces | tr '\n' ' ' | sed 's/ $//')"
+MARKETPLACE_SEARCH_ROOT="$DEPTH_TMP//"
+assert_eq "search root with two trailing slashes: same answer" \
+    "fx-ical-mcp" "$(list_marketplaces | tr '\n' ' ' | sed 's/ $//')"
+# 搜尋根名稱含 [：沒有跳脫時 -path 把 [1] 當成字元集合，pattern 比對不到搜尋根，
+# 什麼都不剪，第 5 層不是 manifest 的 marketplace.json 就被當成 marketplace
+mkdir -p "$DEPTH_TMP/g[1]/x/y/.claude-plugin/sub"
+printf '{ "name": "fx-bracket-not-a-manifest", "plugins": [] }\n' > "$DEPTH_TMP/g[1]/x/y/.claude-plugin/sub/marketplace.json"
+depth_mp "$DEPTH_TMP/g[1]/u/mcps/fx-bracket-root" fx-bracket-root
+MARKETPLACE_SEARCH_ROOT="$DEPTH_TMP/g[1]"
+assert_eq "search root with [ in its name: three levels found, a non-manifest marketplace.json at depth 5 still not" \
+    "fx-bracket-root" "$(list_marketplaces | tr '\n' ' ' | sed 's/ $//')"
+mkdir -p "$DEPTH_TMP/odd[1]*root"
+depth_mp "$DEPTH_TMP/odd[1]*root/u/mcps/fx-glob-root" fx-glob-root
+depth_mp "$DEPTH_TMP/odd[1]*root/a/b/c/fx-too-deep" fx-too-deep
+MARKETPLACE_SEARCH_ROOT="$DEPTH_TMP/odd[1]*root"
+assert_eq "search root containing glob characters: three levels found, four levels still not" \
+    "fx-glob-root" "$(list_marketplaces | tr '\n' ' ' | sed 's/ $//')"
+
+MARKETPLACE_SEARCH_ROOT="$SAVED_ROOT"
+rm -rf "$DEPTH_TMP"
 
 echo
 echo "plugin dir resolution (#18) — source comes from the manifest, not a layout guess:"
@@ -709,7 +788,7 @@ echo "zsh compatibility (#16):"
 if command -v zsh >/dev/null 2>&1; then
   ZSH_HIT=$(zsh -c "source '$SCRIPT_DIR/resolve-marketplace.sh' && find_plugin_marketplace harness-devtools" 2>/dev/null)
   assert_eq "sourcing under zsh finds harness-devtools (three fields)" \
-    "che-plugin-devtools|$HOME/Developer/che-plugin-devtools|$HOME/Developer/che-plugin-devtools/plugins/harness-devtools" \
+    "che-plugin-devtools|$THIS_REPO|$THIS_REPO/plugins/harness-devtools" \
     "$ZSH_HIT"
 
   ZSH_COUNT=$(zsh -c "source '$SCRIPT_DIR/resolve-marketplace.sh' && list_marketplaces | wc -l" 2>/dev/null | tr -d ' ')
