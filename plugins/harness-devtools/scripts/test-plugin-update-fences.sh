@@ -298,13 +298,13 @@ rm -f "$T/bin/.che-keychain.version"
 run_both_ctx "kc: no sidecar → UNVERIFIED (never ✅)" 'if [ -z "$ROWS" ]' kc "UNVERIFIED — 0/1 verified; no sidecar: che-keychain"
 run_both_ctx "pure: Phase 5 Step 1.5 says n/a for a non-binary plugin" 'if [ -z "$ROWS" ]' pure "Phase 5 Step 1.5: n/a"
 echo
-echo "#22 R2 — Case E bump fence (the only code that writes the pin): key preserved, the plugin version always rises with the pin (#108)"
+echo "#22 R2 — Case E bump fence (the only code that writes the pin): key preserved, the plugin version is always the new pin (#108)"
 prep01 kc
 f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" kc); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='9.9.9'/" "$f"
 OUT=$(cd "$T" && zsh -c "$(cat "$f")" 2>&1)
-assert_contains "bump: prints old → new under the file's own key, and the plugin version one patch step up" "binaryVersion: 0.2.0 → 9.9.9 in plugins/kc/.claude-plugin/plugin.json; version: 0.3.0 → 0.3.1" "$OUT"
+assert_contains "bump: prints old → new under the file's own key, and the plugin version is the same number" "binaryVersion: 0.2.0 → 9.9.9 in plugins/kc/.claude-plugin/plugin.json; version: 0.3.0 → 9.9.9" "$OUT"
 assert_contains "bump: single-line literal replacement, the one-line manifest stays one line" "1" "$(wc -l < "$T/dev/fx-mp/plugins/kc/.claude-plugin/plugin.json" | tr -d ' ')"
-assert_contains "bump: the plugin version is 0.3.1 on disk" '"version": "0.3.1"' "$(cat "$T/dev/fx-mp/plugins/kc/.claude-plugin/plugin.json")"
+assert_contains "bump: the plugin version is 9.9.9 on disk" '"version": "9.9.9"' "$(cat "$T/dev/fx-mp/plugins/kc/.claude-plugin/plugin.json")"
 assert_contains "bump: binaryVersion is 9.9.9 on disk" '"binaryVersion": "9.9.9"' "$(cat "$T/dev/fx-mp/plugins/kc/.claude-plugin/plugin.json")"
 prep01 kc
 run_both "after the bump, Step 2 sees release_ahead=no and falls to Case C (dirty tree)" 'BINARY_UNKNOWN_WHY' kc "release_ahead=no"
@@ -312,12 +312,13 @@ run_both "after the bump, Step 2 sees release_ahead=no and falls to Case C (dirt
 prep01 kc
 f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" kc); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='0.2.5'/" "$f"
 OUT=$(cd "$T" && zsh -c "$(cat "$f")" 2>&1)
-assert_contains "a pin below the plugin version (0.2.5 < 0.3.0) never lowers the version: it still goes one patch step up" "binaryVersion: 0.2.0 → 0.2.5 in plugins/kc/.claude-plugin/plugin.json; version: 0.3.0 → 0.3.1" "$OUT"
+assert_contains "a pin below the plugin version (0.2.5 < 0.3.0): refused, and the number for the binary is named" "publish the binary as 0.3.1 or higher" "$OUT"
+assert_contains "…nothing was written" '"binaryVersion": "0.2.0"' "$(cat "$T/dev/fx-mp/plugins/kc/.claude-plugin/plugin.json")"
 ( cd "$T/dev/fx-mp" && git checkout -q -- plugins/kc/.claude-plugin/plugin.json )
 prep01 kc
 f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" kc); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='9.9.9'/" "$f"
 OUT=$(cd "$T" && bash "$f" 2>&1)
-assert_contains "the same bump under bash writes both fields" "binaryVersion: 0.2.0 → 9.9.9 in plugins/kc/.claude-plugin/plugin.json; version: 0.3.0 → 0.3.1" "$OUT"
+assert_contains "the same bump under bash writes both fields" "binaryVersion: 0.2.0 → 9.9.9 in plugins/kc/.claude-plugin/plugin.json; version: 0.3.0 → 9.9.9" "$OUT"
 ( cd "$T/dev/fx-mp" && git checkout -q -- plugins/kc/.claude-plugin/plugin.json )
 echo
 echo "#22 R12 — unattended never bumps a pin: AUDIT line + shell-signal case; the bump fence refuses under unattended"
@@ -414,10 +415,10 @@ two_stub 2.0.0 "AllMCP BotMCP"
 prep01 two
 f=$(prep "NEW_PIN='<release_ahead-from-step-2>'" two); sed -i '' "s/^NEW_PIN='<release_ahead-from-step-2>'/NEW_PIN='2.0.0'/" "$f"
 OUT=$(cd "$T" && bash "$f" 2>&1)
-assert_contains "two: attended bump-together rewrites BOTH wrappers AND the manifest version (three files, literal pin + version live apart)" "DESIRED_VERSION: 1.0.0 → 2.0.0 in plugins/two/bin/all-wrapper.sh plugins/two/bin/bot-wrapper.sh plugins/two/.claude-plugin/plugin.json; version: 1.3.2 → 1.3.3" "$OUT"
+assert_contains "two: attended bump-together rewrites BOTH wrappers AND the manifest version (three files, literal pin + version live apart)" "DESIRED_VERSION: 1.0.0 → 2.0.0 in plugins/two/bin/all-wrapper.sh plugins/two/bin/bot-wrapper.sh plugins/two/.claude-plugin/plugin.json; version: 1.3.2 → 2.0.0" "$OUT"
 assert_contains "two: …all-wrapper.sh on disk"  'DESIRED_VERSION="2.0.0"' "$(cat "$T/dev/fx-mp/plugins/two/bin/all-wrapper.sh")"
 assert_contains "two: …bot-wrapper.sh on disk"  'DESIRED_VERSION="2.0.0"' "$(cat "$T/dev/fx-mp/plugins/two/bin/bot-wrapper.sh")"
-assert_contains "two: …manifest version on disk" '"version": "1.3.3"' "$(cat "$T/dev/fx-mp/plugins/two/.claude-plugin/plugin.json")"
+assert_contains "two: …manifest version on disk" '"version": "2.0.0"' "$(cat "$T/dev/fx-mp/plugins/two/.claude-plugin/plugin.json")"
 assert_contains "two: …revert command lists every file" "git checkout -- plugins/two/bin/all-wrapper.sh plugins/two/bin/bot-wrapper.sh plugins/two/.claude-plugin/plugin.json" "$OUT"
 ( cd "$T/dev/fx-mp" && git checkout -q -- plugins/two )
 echo

@@ -173,12 +173,38 @@ MCP source repo (e.g. che-msg)              Plugin marketplace repo
                       └── 如果跳過 Phase 4，plugin-deploy 必須 block
 ```
 
+### 一律同號（#108）
+
+binary（MCP server 或 CLI）和帶它的 plugin 永遠同一個版號，寫版號的檔案也都相同。任何一邊改了，全部一起升。`scripts/plugin-release-check.sh publish` 在推送前檢查：號碼不同，或那個號碼的 release 不存在、缺檔，就拒絕推送。wrapper 會退回 `releases/latest` 也不算通過，那只會讓使用者安靜地拿到舊版。
+
+以前號碼不同的，下一次發版改成比兩邊都大的同一個號碼。
+
+### 發版程式與 CI 檢查
+
+`scripts/one-release.sh` 把整個發版做完：算出下一個號碼、寫進每一個地方、測試、建置、公證、發布 binary、下載回來核對，**最後**才推 plugin。repo 根目錄放一份 `.harness-release.json`：
+
+```json
+{
+  "repository": "owner/repo",
+  "plugin_dir": "plugins/my-plugin",
+  "version_files": [{"path": "Sources/Kit/Version.swift", "text": "static let current = \"{version}\""}],
+  "test": "swift test",
+  "build": "scripts/build-release.sh",
+  "notarize": "scripts/notarize-release.sh",
+  "assets": ["my-mcp", "my-mcp.sha256"]
+}
+```
+
+`plugin_dir` 的 `version` 不必再列。`build` 把 `assets` 的檔案放進 `$RELEASE_OUT`；會把檔案送出去的動作（公證）放在 `notarize`。plugin 在另一個 repo 時不寫 `plugin_dir`，發布之後跑 `plugin-update`。
+
+CI 跑 `one-release.sh check`：號碼不一致，或那個號碼沒有公開的 release，就失敗。它只需要讀取權限，環境裡要有 `GH_TOKEN`。
+
 ### 正確順序
 
 | 場景 | 順序 |
 |------|------|
-| **只改 MCP code（修 bug、加 tool）** | `mcp-deploy` → Phase 4 Step A（固定）更新每一個帶這個 binary 的 plugin，pin 與 plugin version 一起升（只有第一次做成 plugin 是可選的） |
-| **只改 plugin shell（wrapper、skill、agent）** | `plugin-deploy` 即可，binary 不需動 |
+| **只改 MCP code（修 bug、加 tool）** | `mcp-deploy` → Phase 4 Step A（固定）更新每一個帶這個 binary 的 plugin，pin 與 plugin version 都改成這次的號碼（只有第一次做成 plugin 是可選的） |
+| **只改 plugin shell（wrapper、skill、agent）** | 一樣先 `mcp-deploy`：binary 用新號碼重新發布，再更新 plugin。只升 plugin 會指向不存在的 release |
 | **同時改兩邊** | 先 `mcp-deploy` 發 release，再 `plugin-deploy` |
 
 ### Deploy skill 的 cross-check

@@ -42,6 +42,14 @@ TaskCreate(name="report_completion", description="Phase 5: 輸出版本資訊、
 
 ## Phase 0: 檢測專案
 
+**先看 repo 根目錄有沒有 `.harness-release.json`（#108）。** 有的話，整個發版交給 `scripts/one-release.sh`，不跑下面的步驟：
+
+1. `bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/one-release.sh" plan`：列出上次發版後的改動與建議的號碼，給使用者看。要用別的號碼，下一步帶 `--version`。
+2. `… prepare`：改所有版號、commit、測試、建置。沒有東西離開這台電腦。
+3. 把 `prepare` 最後一行（要推什麼、發布什麼）給使用者看，**他同意後**才跑 `… publish --version <號碼>`：公證、推 tag、發布 binary、下載回來核對，最後才推 plugin。中途失敗就照它印的原因處理，再跑一次 `publish`，做完的步驟不會重做。
+4. 照它印的 `next:` 跑 `/harness-devtools:plugin-update`。
+
+
 ### Step 1: 確認目前在 MCP 專案目錄
 
 檢查當前目錄是否為 MCP 專案：
@@ -80,6 +88,8 @@ cat mcpb/manifest.json | grep '"version"'
 **版本號規則**（Semantic Versioning）：
 - `MAJOR.MINOR.PATCH`
 - 例：`1.0.0`、`0.8.1`、`2.1.0`
+
+**與帶它的 plugin 一律同號（#108）**：新版本號要大過這個 binary **和** 每一個帶它的 plugin 目前的 version（用下面 Phase 4 Step A 的 `plugin-release-check.sh ships` 找，再讀各自的 `plugin.json`）。例：binary 0.17.0、plugin 1.14.0，下一版至少是 1.14.1。只改了 plugin 的 skill 時也從這裡發版，binary 用新號碼重新發布一次。
 
 ---
 
@@ -751,8 +761,8 @@ bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" ships --repo "$OW
 echo "exit: $?"
 ```
 
-- **印出一行以上**（`plugin<TAB>marketplace<TAB>目錄`；目錄是讀到它的那份 checkout，不必用）：每一個不同的 plugin 用 Skill tool 呼叫**一次** `/harness-devtools:plugin-update <plugin>`。它的 Case E 會把 pin 升到剛發布的版本，**plugin 自己的 version 一起升**：version 沒變時 Claude Code 不會換掉已安裝的 plugin，新的 binary 到不了使用者。推送之前照它自己的步驟確認。順序固定是 release 先、plugin 後。
-- 每次 `plugin-update` 結束後**核對**：plugin 的 pin 是不是剛發布的版本、version 有沒有升。它印了 `pin-unreadable`、`no-pin` 或 `release_ahead=unknown` 時 Case E 不會出現，pin 仍是舊的：告訴使用者，跟他一起手動改 pin 與 version；不改就在完成報告寫明「這個 plugin 仍指向舊版」。
+- **印出一行以上**（`plugin<TAB>marketplace<TAB>目錄`；目錄是讀到它的那份 checkout，不必用）：每一個不同的 plugin 用 Skill tool 呼叫**一次** `/harness-devtools:plugin-update <plugin>`。它的 Case E 會把 pin 與 **plugin 自己的 version** 都改成剛發布的版本：version 沒變時 Claude Code 不會換掉已安裝的 plugin，新的 binary 到不了使用者。推送之前照它自己的步驟確認。順序固定是 release 先、plugin 後。
+- 每次 `plugin-update` 結束後**核對**：plugin 的 pin 與 version 是不是都是剛發布的版本。它印了 `pin-unreadable`、`no-pin` 或 `release_ahead=unknown` 時 Case E 不會出現，pin 仍是舊的：告訴使用者，跟他一起手動改 pin 與 version；不改就在完成報告寫明「這個 plugin 仍指向舊版」。
 - **沒有印出任何一行，而且結束碼是 0**：沒有現有的 plugin，走下面的 Step B。
 - **結束碼 3**：stderr 點名的 plugin 判定不出來，它們可能也帶這個 binary。告訴使用者名字並問他。名字與這個專案相同或相近的，當成**已經有 plugin**，不要走 Step B：Step B 會用範本蓋掉它的檔案。
 - stderr 寫 `only the installed copy` 的 plugin：它存在，但這台電腦沒有它的原始碼 checkout，`plugin-update` 改不到它。告訴使用者，請他說明原始碼在哪裡；不要當成沒有 plugin。

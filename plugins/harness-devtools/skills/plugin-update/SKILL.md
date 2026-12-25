@@ -654,23 +654,25 @@ pin 的**來源**（Step 2 決定行的 `pinsrc=`；多支 wrapper 時是逗號�
 
 | `pinsrc` 含 | bump 改的是 | bump 選項的標籤 | plugin 的 `version` |
 |---|---|---|---|
-| `binary_version` / `binaryVersion` | `<PLUGIN_MANIFEST>` 該 key 那一行 | 「bump pin 到 vX，plugin version 一起升」 | 一起升（見下） |
-| `wrapper:<file>`（可多個） | 每支 wrapper 的 `DESIRED_VERSION="…"` 那一行（bin/；hook-only 佈局是 hooks/） | 「bump wrapper 的 DESIRED_VERSION 到 vX（N 支都改），plugin version 一起升」 | 一起升（見下） |
+| `binary_version` / `binaryVersion` | `<PLUGIN_MANIFEST>` 該 key 那一行 | 「pin 與 plugin version 都改成 vX」 | 改成同一個號碼（見下） |
+| `wrapper:<file>`（可多個） | 每支 wrapper 的 `DESIRED_VERSION="…"` 那一行（bin/；hook-only 佈局是 hooks/） | 「wrapper 的 DESIRED_VERSION（N 支都改）與 plugin version 都改成 vX」 | 改成同一個號碼（見下） |
 | `version` | `<PLUGIN_MANIFEST>` 的 `"version"` 那一行 | 「**這會改 plugin 的 version** 到 vX（此 plugin 的 wrapper 讀 version 當 binary pin）」 | 就是 pin 本身——Phase 2 會鏡像、Phase 4 會裝 |
 
-**pin 變了，plugin 的 `version` 一定跟著升（#108）。** Claude Code 依 plugin 自己的 version 決定要不要換掉已安裝的 plugin；只改 pin 時 version 不變，已安裝的 plugin 不會更新，使用者拿不到新的 binary。所以沒有「只改 pin」這個選項。兩個號碼不必相同（plugin 也會自己改版），由 `scripts/plugin-release-check.sh next` 算：原本就與舊 pin 同號的（che-keychain 這類慣例）跟著到新 pin，其他的升一個 patch。要升更多（minor、major）就在 bump 之後、commit 之前自己改 manifest。
+**plugin 與它的 binary 一律同號（#108）。** Claude Code 依 plugin 自己的 version 決定要不要換掉已安裝的 plugin；只改 pin 時 version 不變，已安裝的 plugin 不會更新，使用者拿不到新的 binary。所以 pin 與 version 一起改成新 release 的號碼，沒有「只改 pin」這個選項。只改了 plugin（例如 skill）時也一樣：binary 用新號碼重新建置、發布一次，再把兩個號碼都改過去。
+
+以前兩個號碼不同的 plugin，下一次發版改成比兩邊都大的同一個號碼（例：plugin 1.14.0、binary 0.17.0 → 都是 1.15.0）。`scripts/plugin-release-check.sh next` 負責判斷：新 release 的號碼沒有大過 plugin 的 version 時，bump fence 會拒絕，並說出 binary 要用哪個號碼重新發布。
 
 wrapper 指向**多個 repo** 時不進 Case E（Step 2 印 `release_ahead=unknown`）、bump fence 也拒絕——latest 只來自一個 repo，卻會改每支 wrapper 的 pin。
 
-**預設選項依來源不同**：專用來源（前兩列）→ bump 是 `(default)`；`pinsrc` 含 `version` → **`proceed without bumping` 是 `(default)`**——改 published plugin version 比 issue 要的「bump pin」大（本機 13 個 binary-backed plugin 有 8 個是這一類；che-xcode-mcp 是 plugin 1.0.1 對 binary 0.3.0，binary 出 2.0.0 時預設把 plugin 也改成 2.0.0 不是使用者要的），不做預設（#22 verify R3）。
+**bump 一律是 `(default)`**：兩個號碼本來就要相同，三種來源改完的結果都一樣（#108 取代了 #22 verify R3 依來源分預設的做法）。
 
 ```
 question: "<repo> 的 latest release 是 v<release_ahead>，但 pin 還是 v<binary>（來源 <pinsrc>）；plugin version 目前是 <plugin version>。要 bump 嗎？"
 options:
-  - "<依上表的標籤>"                                    ← 專用來源時加 (default)
+  - "<依上表的標籤>"                                    ← 加 (default)
     description: "逐檔單行字面替換、不重排；寫入前先查 v<release_ahead> 的 release 真的有 wrapper 要抓的 asset（沒有就拒絕——bump 到漏傳 asset 的 release 正是 Phase 5 要抓的失敗）；bump 後回 Step 2 重跑（會落到 Case C，Phase 0.5 問怎麼 commit）"
-  - "proceed without bumping（pin 維持 v<binary>，本次只同步 shell）"   ← pinsrc 含 version 時加 (default)
-    description: "刻意 pin 舊版（新版有 regression）或 binary 節奏快於 plugin 時用；照 Step 2 那行印出的 shell_case 走；release-ahead 會記進 Phase 5 report，不會靜默"
+  - "proceed without bumping（pin 維持 v<binary>，本次只同步 shell）"
+    description: "刻意留在舊版（新版有 regression）時用；照 Step 2 那行印出的 shell_case 走；release-ahead 會記進 Phase 5 report，不會靜默"
   - "abort"
     description: "exit; 不動 anything（先 remove_plugin_ctx）"
 ```
@@ -737,12 +739,12 @@ TOUCHES_VERSION=no; case "$KEYS" in *"|version|"*) TOUCHES_VERSION=yes ;; esac
 KEYDESC=$(printf '%s' "$TARGETS" | sed 's/^.*|//' | awk '!seen[$0]++' | paste -sd+ -)
 if [ "$TOUCHES_VERSION" = yes ]; then echo "⚠ 這個 plugin 的 wrapper 讀 version 當 binary pin：bump 會改 **published plugin version** ${CUR_VERSION} → ${NEW_PIN}（Phase 2 鏡像、Phase 4 安裝）"; fi
 # pin 變了，plugin 的 version 一定跟著升（#108）：version 沒變時 Claude Code 不會換掉已安裝的 plugin，新的 pin 到不了使用者。
-# version 就是 pin 時（TOUCHES_VERSION）上面的目標已經包含它；其他的由同一支檢查 script 算，只會往上：與舊 pin 同號的跟到新 pin，其餘升一個 patch
+# version 就是 pin 時（TOUCHES_VERSION）上面的目標已經包含它；其他的改成與新 pin 同號；新 pin 沒有大過目前的 version 時拒絕，因為 version 不能往下
 if [ "$TOUCHES_VERSION" = yes ]; then SET_VERSION=no; NEW_VERSION=$NEW_PIN
 else
     SET_VERSION=yes
-    NEW_VERSION=$(bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" next --version "${CUR_VERSION:-none}" --old-pin "$OLD_PIN" --new-pin "$NEW_PIN" 2>/dev/null) \
-      || refuse "plugin version '${CUR_VERSION}' 不是 x.y.z 形，算不出下一版 — 先手動改成 x.y.z"
+    NEW_VERSION=$(bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" next --version "${CUR_VERSION:-none}" --new-pin "$NEW_PIN" 2>&1) \
+      || refuse "plugin version '${CUR_VERSION}' 不能改成 v${NEW_PIN}：$(printf '%s\n' "$NEW_VERSION" | head -1)"
 fi
 # asset 預檢（#22 verify R3）：目標 release 得真的有每支 wrapper 要抓的 asset——bump 到漏傳 asset 的 release 正是 Phase 5 要抓的失敗，本 fence 不製造它。
 # 宣告的 asset 名（RELEASE_ASSET= / ASSET_NAME= / BINARY_NAME=）才核對；沒宣告的說「未預檢」，不猜。missing 拒絕、unknown 放行並印出
