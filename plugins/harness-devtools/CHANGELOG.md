@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `mcp-update`：把既有 MCP Server 的 protocol、SDK 與依賴升到最新，不加功能。做到開好 PR 為止，合併與發布另外問；最低系統提高時先問。Claude 可以自行啟動（#116）。
+
+### Changed
+
+- `mcp-upgrade` 只管專案結構與新功能，依賴與 protocol 的部分移到 `mcp-update`。`deps` 參數因此移除。與 `plugin-update`／`plugin-upgrade` 同一種分法：update 是升版，upgrade 是加能力（#116）。
+
+### Removed
+
+- `mcp-upgrade` 裡停在 0.10.0 的 SDK 版本表。版本改成現查（#116）。
+
 ## [3.0.1] - 2026-12-25
 
 ### Added
