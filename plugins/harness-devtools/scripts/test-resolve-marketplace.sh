@@ -45,10 +45,14 @@ echo "Loading resolve-marketplace.sh ..."
 # shellcheck source=./resolve-marketplace.sh
 source "$SCRIPT_DIR/resolve-marketplace.sh"
 
+# This repo's main checkout, wherever it lives. Derived from the git common dir, not
+# from SCRIPT_DIR: in a worktree the resolver returns the main checkout, not the worktree.
+THIS_REPO=$(dirname "$(cd "$SCRIPT_DIR" && cd "$(git rev-parse --git-common-dir)" && pwd)")
+
 echo
 echo "resolve_marketplace_root:"
 assert_eq "known marketplace → absolute path" \
-  "$HOME/Developer/che-plugin-devtools" \
+  "$THIS_REPO" \
   "$(resolve_marketplace_root che-plugin-devtools)"
 
 assert_eq "psychquant resolves" \
@@ -94,7 +98,7 @@ echo "find_plugin_marketplace:"
 # 三元組（#18）：第三欄是 manifest `plugins[].source` 解析出的 plugin 目錄，
 # 不是 `$root/plugins/<name>` 的再約定。消費端用 IFS="|" read -r MP_NAME MP_ROOT PLUGIN_DIR。
 assert_eq "finds harness-devtools in che-plugin-devtools (name|root|plugin_dir)" \
-  "che-plugin-devtools|$HOME/Developer/che-plugin-devtools|$HOME/Developer/che-plugin-devtools/plugins/harness-devtools" \
+  "che-plugin-devtools|$THIS_REPO|$THIS_REPO/plugins/harness-devtools" \
   "$(find_plugin_marketplace harness-devtools)"
 
 assert_fails "unknown plugin returns non-zero" \
@@ -784,7 +788,7 @@ echo "zsh compatibility (#16):"
 if command -v zsh >/dev/null 2>&1; then
   ZSH_HIT=$(zsh -c "source '$SCRIPT_DIR/resolve-marketplace.sh' && find_plugin_marketplace harness-devtools" 2>/dev/null)
   assert_eq "sourcing under zsh finds harness-devtools (three fields)" \
-    "che-plugin-devtools|$HOME/Developer/che-plugin-devtools|$HOME/Developer/che-plugin-devtools/plugins/harness-devtools" \
+    "che-plugin-devtools|$THIS_REPO|$THIS_REPO/plugins/harness-devtools" \
     "$ZSH_HIT"
 
   ZSH_COUNT=$(zsh -c "source '$SCRIPT_DIR/resolve-marketplace.sh' && list_marketplaces | wc -l" 2>/dev/null | tr -d ' ')
