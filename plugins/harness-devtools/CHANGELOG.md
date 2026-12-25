@@ -10,6 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `cli-deploy` Phase 0 Step 3：讀不到 `Version.swift` 時的 tag 備援只認版號 tag（#45）。原本 `git describe --tags --abbrev=0` 取最近的任何 tag，走 IDD 的 repo 會讀到 `idd-N-baseline`／`idd-N-verified`，後面的 bump 建議與 release tag 都建立在這個值上。現在加 `--match 'v[0-9]*'`，去掉 `v` 之後還要以數字開頭、只含 `0-9 A-Z a-z . + -`；找不到就照原有規則預設 `0.1.0`。備援寫成一個 bash 區塊，`scripts/test-deploy-tag-fences.sh` 以 fixture repo 實跑（加 7 條斷言，三種 shell 時 11 條）。
 
+## [3.0.0] - 2026-12-25
+
+### Added
+
+- 新增 `scripts/one-release.sh`：一個程式完成 binary 與 plugin 的發版（`plan`、`prepare`、`publish`），另有 `check` 給 CI 用。設定寫在 repo 根目錄的 `.harness-release.json`。`prepare` 不會在 branch 上留下還沒發布的版號，建置後比對簽章身分 (#107, #108)。
+- 新增 `scripts/plugin-release-check.sh`：推送 plugin 之前檢查版號與 release (#108)。
+- 新增 `scripts/signing-identity.sh`：發布前比對簽章身分與 entitlements，換了身分就停下 (#107)。
+
+### Changed
+
+- **BREAKING**：plugin 與它的 binary 一律同號。`plugin-update` 把 pin 與 plugin version 都改成新 release 的號碼；號碼不同，或那個號碼的 release 不存在，就拒絕推送，wrapper 會退回最新版也一樣拒絕 (#108)。
+- `mcp-deploy`、`cli-deploy` 發布後固定更新帶這個 binary 的 plugin (#108)。
+- `plugin-deploy` 對帶 binary 的 plugin 不再問 patch／minor／major，version 就是 binary release 的號碼；拿掉「先 deploy plugin，之後再發 binary」(#108)。
+- `plugin-upgrade` 不再自己升帶 binary 的 plugin 的版號，也不再直接 `git push`，改由 `mcp-deploy`／`plugin-update` 做 (#108)。
+- 還是 draft 的 release 不再算已發布 (#108)。
+
 ## [2.11.0] - 2026-12-24
 
 ### Added

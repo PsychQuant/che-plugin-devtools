@@ -5,7 +5,7 @@ description: |
   Use when: CLI 改完要出新版；「發布 CLI」「deploy 這個工具」「出 v1.2.0」「release」。
   防止的失敗：先 build 再改版本號，導致 binary 內嵌舊版號（--version 說謊）；Release 只附單一架構 binary，Intel 或 Apple Silicon 其中一邊裝不起來；忘了同步 CHANGELOG，marketplace 顯示過時資訊。
 argument-hint: [version]
-allowed-tools: Read, Write, Edit, Bash(swift:*), Bash(lipo:*), Bash(file:*), Bash(shasum:*), Bash(git:*), Bash(gh:*), Bash(rm:*), Bash(cp:*), Bash(mkdir:*), Bash(ls:*), Bash(chmod:*), Bash(codesign:*), Bash(xattr:*), Grep, Glob, AskUserQuestion
+allowed-tools: Read, Write, Edit, Bash(swift:*), Bash(bash:*), Bash(lipo:*), Bash(file:*), Bash(shasum:*), Bash(git:*), Bash(gh:*), Bash(rm:*), Bash(cp:*), Bash(mkdir:*), Bash(ls:*), Bash(chmod:*), Bash(codesign:*), Bash(xattr:*), Grep, Glob, AskUserQuestion, Skill
 disable-model-invocation: true
 ---
 
@@ -22,6 +22,14 @@ disable-model-invocation: true
 ---
 
 ## Phase 0: 檢測專案
+
+**先看 repo 根目錄有沒有 `.harness-release.json`（#108）。** 有的話，整個發版交給 `scripts/one-release.sh`，不跑下面的步驟：
+
+1. `bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/one-release.sh" plan`：列出上次發版後的改動與建議的號碼，給使用者看。要用別的號碼，下一步帶 `--version`。設定檔沒有 `plugin_dir`（plugin 在別的 repo）時，`plan` 與 `prepare` 會讀這台電腦的每一個 marketplace，可能要幾分鐘：Bash 的 timeout 設 600000。它印出 `note:` 時（有 plugin 的版號讀不到，會列出是哪一個），先查那個 plugin 的版號：新號碼要比它大。只改了別的 repo 的 plugin 時，`plan` 會說這裡沒有改動，並印出要用的 `prepare --version`。
+2. `… prepare`：改所有版號、測試、建置，再比對每個程式的簽章身分（#107）。沒有東西離開這台電腦。release commit 另外收著給 `publish` 用，不放在任何 branch 上；不論成功或失敗，結束時檔案都和之前一樣。它跑的時候不要在同一個資料夾 commit。失敗時改好、commit、push 之後再跑一次。回報簽章身分變了時**停下**，照它印的原因修好簽章；使用者明說要換身分時，先把印出的步驟寫進 CHANGELOG、commit、push，再帶 `--new-identity` 重跑；`publish` 完成後用 `gh release edit v<號碼> --notes-file <檔>` 把同樣的步驟加進 release notes（先用 `gh release view` 取出自動產生的內容，不要蓋掉）。
+3. 把 `prepare` 最後一行（要推什麼、發布什麼）給使用者看，**他同意後**才跑 `… publish --version <號碼>`：公證、推 tag、發布 binary、下載回來核對，最後才推 plugin。中途失敗就照它印的原因處理，再跑一次 `publish`，做完的步驟不會重做。
+4. 照它印的 `next:` 跑 `/harness-devtools:plugin-update`。
+
 
 ### Step 1: 確認 Swift CLI 專案
 
@@ -71,6 +79,8 @@ esac
 ### Step 4: 確認新版本號
 
 如果提供了 `$1`，使用該版本。否則用 AskUserQuestion 詢問，預設 patch bump。
+
+**與帶它的 plugin 一律同號（#108）**：新版本號要大過這個 binary **和** 每一個帶它的 plugin 目前的 version（用下面 `plugin-release-check.sh ships` 找，再讀各自的 `plugin.json`）。例：binary 0.17.0、plugin 1.14.0，下一版至少是 1.14.1。只改了 plugin 的 skill 時也從這裡發版，binary 用新號碼重新發布一次。
 
 ---
 
@@ -217,15 +227,13 @@ xattr -cr .release/$BINARY_NAME
 #   2. 沒裝 → 提示使用者跑 `/harness-devtools:mcp-sign-pipeline`（CLI 同樣適用）
 #   3. 已裝 + `DEVELOPER_ID` 已 export → 改呼叫 `./scripts/sign-and-notarize.sh .release/$BINARY_NAME`
 #
-# 偵測邏輯建議：
-#   if [ -f "scripts/sign-and-notarize.sh" ] && [ -n "$DEVELOPER_ID" ]; then
-#       ./scripts/sign-and-notarize.sh .release/$BINARY_NAME
-#   else
-#       codesign --force --sign - .release/$BINARY_NAME  # ad-hoc fallback
-#       echo "⚠ ad-hoc signed; macOS 26 users may see Gatekeeper warning"
-#       echo "  Install signing pipeline: /harness-devtools:mcp-sign-pipeline"
-#   fi
-codesign --force --sign - .release/$BINARY_NAME
+if [ -f "scripts/sign-and-notarize.sh" ] && [ -n "${DEVELOPER_ID:-}" ]; then
+    ./scripts/sign-and-notarize.sh .release/$BINARY_NAME
+else
+    codesign --force --sign - .release/$BINARY_NAME
+    echo "⚠ ad-hoc signed: every build has another identity, so users have to grant permissions again after each update"
+    echo "  Install the signing pipeline: /harness-devtools:mcp-sign-pipeline"
+fi
 ```
 
 ### Step 4: 驗證 binary + 內嵌版本
@@ -239,6 +247,27 @@ lipo -info .release/$BINARY_NAME
 **預期**：
 - `Mach-O universal binary with 2 architectures: [x86_64] [arm64]`
 - 版本號顯示 `{version}`（如果顯示舊版本，表示 Phase 1 的 version bump 沒生效，**停下來檢查**）
+
+### Step 5: 簽章身分檢查（#107，發布前必跑）
+
+macOS 把權限（完全取用磁碟、行事曆等）連同**簽章身分**一起記住：識別碼加憑證。新版的身分變了，使用者原本給的權限就全部失效，而系統設定裡的開關仍然顯示開啟。這裡用 macOS 自己的比較方式，問新的 binary 符不符合上一個發布版的要求：
+
+```bash
+# 與建 release 同一個 repo：從推送的 remote 推導，不讓 gh 自己選（fork 工作流兩者可能不同）
+OWNER_REPO=$(git config --get "remote.$(git config "branch.$(git branch --show-current).remote").url" | sed -E 's#\.git$##; s#^(https?://([^/@]*@)?|ssh://([^/@]*@)?|[^/@:]+@)github\.com[:/]+##')
+printf '%s\n' "$OWNER_REPO" | grep -qxE '[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*' || { echo "✗ 從推送的 remote 推不出 github.com 的 owner/repo（還沒有 remote，或用了 ssh host alias）" >&2; exit 1; }
+[ -n "$BINARY_NAME" ] || { echo "✗ BINARY_NAME 是空的（shell 變數不跨 Bash 呼叫：在同一個區塊裡先重新取得）" >&2; exit 1; }
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" released --repo "$OWNER_REPO" --asset "$BINARY_NAME" --new .release/$BINARY_NAME
+echo "exit: $?"
+```
+
+| 結束碼 | 印出的字 | 做什麼 |
+|---|---|---|
+| 0 | `same` | 繼續 |
+| 4 | `no-earlier` | 第一次發布，或上一版沒有固定的身分（ad-hoc）：照實回報那一行，繼續 |
+| 3 | `changed` | **停下**。告訴使用者：發布之後，每個給過權限的人都要移除舊項目、重新加入（script 已印出步驟）。印的是 `lacks entitlements` 時，身分沒變，是簽章時漏了 `--entitlements`：修好重簽，不要照樣發布。其他常見原因是這次沒有用原本的憑證簽，或識別碼變了。用 AskUserQuestion 問「中止並修好簽章（預設）」或「照樣發布」；選照樣發布時，把印出的步驟寫進這一版的 CHANGELOG 與 release notes |
+| 1 | `unknown`，或上面那一行 `✗` | **停下**，把原因告訴使用者。沒比到不等於沒變。唯一的例外：這個專案還沒有任何 GitHub remote（`git remote` 沒有輸出），那就沒有上一版可比，照實回報後繼續 |
+| 2 | 用法說明 | 指令寫錯了：**停下**，改正後重跑 |
 
 ---
 
@@ -382,9 +411,11 @@ curl -fsSL https://github.com/{owner}/{repo}/releases/latest/download/{binary} -
 ### Step 3: 安裝到本地
 
 ```bash
-cp .release/$BINARY_NAME ~/bin/$BINARY_NAME
-chmod +x ~/bin/$BINARY_NAME
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" install --from .release/$BINARY_NAME --to ~/bin/$BINARY_NAME
+echo "exit: $?"
 ```
+
+它換上新檔、保留原本的簽章，再與**先前安裝的那一份**比較（#107）。印出 `IDENTITY: changed`（exit 3）時，檔案已經裝好，但先前給它的權限都失效了：把印出的步驟原樣告訴使用者。印出 `lacks entitlements` 時是另一回事：身分沒變，是重建的檔少了權限宣告，使用者不必重新授權；用專案的 `Entitlements.plist` 重簽再裝一次。exit 1 是沒有裝成功，或沒有比成功，原因在那一行。exit 0 與 4 繼續。
 
 驗證：
 
@@ -397,6 +428,29 @@ chmod +x ~/bin/$BINARY_NAME
 ```bash
 rm -rf .release
 ```
+
+---
+
+## Phase 3.5: 更新帶這個 binary 的 plugin（固定步驟，#108）
+
+這一步不問要不要做。先找這台電腦上有沒有 plugin 從這個 repo 下載 binary（要讀每一個 marketplace，可能要幾分鐘：Bash 的 timeout 設 600000）：
+
+```bash
+# 與建 release 同一個 repo：從推送的 remote 推導，不讓 gh 自己選（fork 工作流兩者可能不同）
+OWNER_REPO=$(git config --get "remote.$(git config "branch.$(git branch --show-current).remote").url" | sed -E 's#\.git$##; s#^(https?://([^/@]*@)?|ssh://([^/@]*@)?|[^/@:]+@)github\.com[:/]+##')
+printf '%s\n' "$OWNER_REPO" | grep -qxE '[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*' || { echo "✗ 從推送的 remote 推不出 github.com 的 owner/repo（還沒有 remote，或用了 ssh host alias）" >&2; exit 1; }
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" ships --repo "$OWNER_REPO"
+echo "exit: $?"
+```
+
+- **印出一行以上**（`plugin<TAB>marketplace<TAB>目錄`；目錄是讀到它的那份 checkout，不必用）：每一個不同的 plugin 用 Skill tool 呼叫**一次** `/harness-devtools:plugin-update <plugin>`。它的 Case E 會把 pin 與 **plugin 自己的 version** 都改成剛發布的版本：version 沒變時 Claude Code 不會換掉已安裝的 plugin，新的 binary 到不了使用者。推送之前照它自己的步驟確認。順序固定是 release 先、plugin 後。
+- 每次 `plugin-update` 結束後**核對**：plugin 的 pin 與 version 是不是都是剛發布的版本。它印了 `pin-unreadable`、`no-pin` 或 `release_ahead=unknown` 時 Case E 不會出現，pin 仍是舊的：告訴使用者，跟他一起手動改 pin 與 version；不改就在完成報告寫明「這個 plugin 仍指向舊版」。
+- **沒有印出任何一行，而且結束碼是 0**：這個 CLI 沒有對應的 plugin，直接到 Phase 4。
+- **結束碼 3**：stderr 點名的 plugin 判定不出來，它們可能也帶這個 binary。告訴使用者名字並問他。名字與這個專案相同或相近的，當成**已經有 plugin**，照上面更新它。
+- stderr 寫 `only the installed copy` 的 plugin：它存在，但這台電腦沒有它的原始碼 checkout，`plugin-update` 改不到它。告訴使用者，請他說明原始碼在哪裡；不要當成沒有 plugin。
+- stderr 的 `not looked at` 那一行（每個 marketplace 幾個）：那些 plugin 的檔案不在這台電腦上，名字與來源也都沒指向這個 repo。寫進完成報告，不必問。
+- **結束碼 1 或 2，或指令逾時**：不知道有沒有 plugin，不等於沒有。停下來告訴使用者原因。
+- 使用者明說這次不要動 plugin 時照他的意思，並在完成報告寫明 plugin 仍指向舊版。
 
 ---
 
@@ -435,5 +489,5 @@ curl -fsSL https://github.com/{owner}/{repo}/releases/latest/download/{binary} -
 | Dropbox 衝突導致 build 失敗 | `rm -rf .build` 後重新編譯 |
 | lipo 失敗 | 確認兩種架構都編譯成功 |
 | gh release create 卡住 | 用 `gh api` + `curl` 分步驟上傳 |
-| codesign 失敗 | `codesign --force --sign -` 用 ad-hoc 簽名 |
+| codesign 失敗 | 先修好憑證。改用 ad-hoc（`codesign --force --sign -`）會換掉簽章身分，使用者給過的權限全部失效（#107） |
 | binary 版本號是舊的 | 確認 Phase 1 已更新 Version.swift 再 build（不能先 build 再 bump） |
