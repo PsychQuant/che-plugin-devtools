@@ -118,7 +118,7 @@ binary（che-telegram-mcp 兩支 wrapper），Phase 1.5 與 Phase 5 逐 wrapper 
 | `/harness-devtools:mcp-deploy` | 編譯、打包 mcpb、建立 GitHub Release |
 | `/harness-devtools:mcp-publish` | 發布到官方 MCP Registry 及第三方平台（Glama、awesome-mcp-servers）|
 | `/harness-devtools:mcp-install` | 從 GitHub Release 安裝到 `~/bin` |
-| `/harness-devtools:mcp-upgrade` | 分析並提議專案升級（依賴、結構、新功能）|
+| `/harness-devtools:mcp-upgrade` | 把既有 MCP Server 升到最新（protocol、SDK 與依賴、結構、新功能）；先出報告再改，Claude 可自行啟動 |
 | `/harness-devtools:mcp-sync` | 同步 binary（`.build` → `mcpb/server` → `~/bin` 一致性）|
 | `/harness-devtools:mcp-test` | 完整功能測試（驗證所有 tools）|
 | `/harness-devtools:mcp-diagnose` | 連線診斷（連線、binary、基本呼叫）|

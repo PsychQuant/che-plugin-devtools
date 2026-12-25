@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `mcp-upgrade` 可以由 Claude 自行啟動，不再只能手動輸入指令。它本來就先出報告、使用者挑選之後才改檔案，這一點不變。description 補上觸發語（含「更新 MCP」「mcp-update」）與「防止的失敗」（#116）。
+- `mcp-upgrade`：刪掉停在 0.10.0 的 SDK 版本表，改成現查 release 與升級指南，並列出升級前要看的三件事（最低系統版本、SDK 由共用套件提供時的順序、跨大版本的改名）（#116）。
+
 ## [3.0.1] - 2026-12-25
 
 ### Added

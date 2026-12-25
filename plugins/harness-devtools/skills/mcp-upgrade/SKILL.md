@@ -1,12 +1,12 @@
 ---
 name: mcp-upgrade
 description: |
-  分析既有 MCP Server 專案並提出升級建議，四個維度：依賴套件版本、MCP protocol 版本、專案結構、可加的新功能。彙整成報告後用 AskUserQuestion 讓你挑選，**核可的項目才動手改**（編輯 Package.swift、跑 swift package update / npm update / pip install --upgrade 等）。可用 focus-area 參數聚焦單一面向。
-  依賴版本與 protocol 版本是兩件事：前者是函式庫（swift-sdk 0.12.0），後者是 spec 本身（YYYY-MM-DD），升一個不保證升另一個。protocol 版本一律現查官方文檔，不寫死在 skill 裡。
-  與鄰近 skill 的分工：想看別人怎麼實作再決定要不要抄，用 mcp-clone（已知 repo）或 mcp-clone-references（要先搜尋）；本 skill 不建新專案（用 mcp-new-app）、不發布（用 mcp-deploy）。
+  把既有的 MCP Server 專案升到最新：MCP protocol 版本、SDK（例如 swift-sdk）與其他依賴、專案結構、可加的功能。先出報告，再用 AskUserQuestion 讓使用者挑選，核可的項目才動手改。protocol 版本與 SDK 版本是兩件事，兩者都現查官方來源。
+  Use when: 「升級 MCP」「更新 MCP」「mcp-update」「protocol 要最新」「swift-sdk 出新版了」「這個 MCP 用的是舊版 SDK」；改 MCP Server 時發現它的 SDK 或 protocol 落後；MCP Server 閒著卻一直用 CPU。
+  防止的失敗：protocol 出了新版而 server 停在舊版；SDK 的缺陷早就修好，自己的 server 還帶著它。
+  不建新專案（mcp-new-app），不發布（mcp-deploy），不看別人怎麼做（mcp-clone）。
 argument-hint: [focus-area]
 allowed-tools: Read, Write, Edit, Bash(swift:*), Bash(git:*), Bash(npm:*), Bash(pip:*), Bash(cat:*), Bash(grep:*), Bash(file:*), Bash(lipo:*), Bash(shasum:*), Bash(ls:*), Bash(rm:*), Grep, Glob, WebFetch, AskUserQuestion
-disable-model-invocation: true
 ---
 
 # MCP Upgrade - 專案升級建議
@@ -610,10 +610,17 @@ Args: {suggested-version}
 | 🟡 中 | 依賴更新、新功能 | 建議測試後部署 |
 | 🔴 高 | 破壞性 API 變更 | 需要仔細審查 |
 
-### MCP SDK 版本歷史
+### SDK 的版本與變更
 
-| 版本 | 重要變更 |
-|------|----------|
-| 0.10.0 | Tool annotations 支援 |
-| 0.9.0 | StdioTransport 改進 |
-| 0.8.0 | 初始穩定版本 |
+不在這裡抄版本表，抄了就會過期。現查 release 頁與它的升級指南，例如 Swift：
+
+```bash
+gh release list --repo modelcontextprotocol/swift-sdk -L 5
+gh api "repos/modelcontextprotocol/swift-sdk/contents/docs/migration.md?ref=<版本>" -H 'Accept: application/vnd.github.raw'
+```
+
+升級前先看三件事：
+
+1. **最低系統與語言版本有沒有提高。** 提高了，舊系統的使用者就裝不了新版，要先讓使用者決定。
+2. **SDK 的版本寫在哪裡。** 專案透過共用套件取得 SDK 時，先升共用套件，再升專案；只改專案會解不出版本。
+3. **跨大版本時，照升級指南改名，不憑記憶。**
