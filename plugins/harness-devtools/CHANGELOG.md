@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-24
+
+### Added
+
+- 新增 `/harness-devtools:app-deploy`：將 macOS App 簽章、公證、附票證、打包成 ZIP，發布到 GitHub Release，再下載回來核對。送公證與公開發布都要使用者點名或確認。
+- 新增 `/harness-devtools:app-testflight`：檢查版本與組建編號、匯出、上傳 App Store Connect，等到處理完成。macOS 走同一套流程，但還沒有實際上傳過。
+- `app-tools` 新增 `sign`（依清單由內而外簽章）、`notarize`（中斷後接續原送件，不重送）、`verify-zip` 與 `testflight`（`preflight`、`export`、`upload`、`status`）。
+
+### Changed
+
+- `app-update` 只管安裝與更新，發布的說明移到 `app-deploy`。
+- ZIP 驗證另外拒絕 ZIP64、加密、重複檔名，以及檔案標頭和目錄紀錄不一致的壓縮檔。
+
+### Removed
+
+- **BREAKING**：移除 `skills/app-update/scripts/verify-app-zip.sh`，改用 `app-tools verify-zip`，不再需要 Python。引數對應：第 1 到 5 個是 `--zip`、`--sha256`、`--team`、`--bundle-id`、`--version`，第 6 到 8 個是 `--nested`、`--nested-bundle-id`、`--nested-version`。結束碼由 64／1 改為 2（引數錯誤）／5（檢查沒過）。
+
+## [2.10.0] - 2026-12-24
+
+### Added
+
+- 新增 `/harness-devtools:app-create`：建立 iOS、macOS 或兩者皆支援的 SwiftUI App 專案，並把產品決定（要不要「登入時開啟」、要發布到哪裡）連同原因與日期記在 App 根目錄的 `app-decisions.json`。同一題只問一次，也能替既有的 App 補問。
+- 新增 `app-tools`，沒有外部相依的 Swift package：`decisions` 讀寫決定並核對程式是否一致，`project-info` 從 Xcode 讀取版本與平台，`new-project` 以 XcodeGen 產生專案。
+- 新增 `templates/app`：題目目錄、專案骨架，以及以系統狀態為準的「登入時開啟」開關。
+- `docs/design-principles.md` 寫明 `app-*` 的邊界規則、搬動範圍與拆分條件。
+
+### Changed
+
+- repo 由 `PsychQuant` 移到 `PsychQuantAgent` 組織；安裝說明與連結改用新網址，marketplace 名稱不變。
+- `test-resolve-marketplace.sh` 改從 git 推算本 repo 的位置，不再假設它直接放在 `~/Developer` 底下。
+
 ## [2.9.0] - 2026-12-20
 
 ### Added
