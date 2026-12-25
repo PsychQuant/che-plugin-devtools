@@ -10,6 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `mcp-deploy` Phase 4 Step 4：產生的 wrapper 的 `REPO=` 那一行現在是實際的 `owner/repo`（#59）。heredoc 帶引號（`<< 'WRAPPER'`），原本 `REPO="$MCP_REPO_FULL"` 原樣寫進檔案，wrapper 執行時沒有這個變數，查的是 `https://api.github.com/repos//releases/latest`。現在那一行先寫固定標記，heredoc 之後用 `sed` 換成 `$MCP_REPO_FULL`；換之前以其他區塊同一條 `owner/repo` 樣式核對、並要求恰好一行，不合（含 Step 0 的變數沒帶到這個 shell 而為空、值裡有換行）就停下、不建立 wrapper；換完再核對 `REPO=` 那一行，heredoc 之後任何一步失敗都刪掉寫到一半的 wrapper。`$HOME`、`$BINARY`、`$@` 照舊原樣寫入。`scripts/test-deploy-tag-fences.sh` 加 24 條斷言（三種 shell 時 34 條）。
 
+## [3.0.0] - 2026-12-25
+
+### Added
+
+- 新增 `scripts/one-release.sh`：一個程式完成 binary 與 plugin 的發版（`plan`、`prepare`、`publish`），另有 `check` 給 CI 用。設定寫在 repo 根目錄的 `.harness-release.json`。`prepare` 不會在 branch 上留下還沒發布的版號，建置後比對簽章身分 (#107, #108)。
+- 新增 `scripts/plugin-release-check.sh`：推送 plugin 之前檢查版號與 release (#108)。
+- 新增 `scripts/signing-identity.sh`：發布前比對簽章身分與 entitlements，換了身分就停下 (#107)。
+
+### Changed
+
+- **BREAKING**：plugin 與它的 binary 一律同號。`plugin-update` 把 pin 與 plugin version 都改成新 release 的號碼；號碼不同，或那個號碼的 release 不存在，就拒絕推送，wrapper 會退回最新版也一樣拒絕 (#108)。
+- `mcp-deploy`、`cli-deploy` 發布後固定更新帶這個 binary 的 plugin (#108)。
+- `plugin-deploy` 對帶 binary 的 plugin 不再問 patch／minor／major，version 就是 binary release 的號碼；拿掉「先 deploy plugin，之後再發 binary」(#108)。
+- `plugin-upgrade` 不再自己升帶 binary 的 plugin 的版號，也不再直接 `git push`，改由 `mcp-deploy`／`plugin-update` 做 (#108)。
+- 還是 draft 的 release 不再算已發布 (#108)。
+
 ## [2.11.0] - 2026-12-24
 
 ### Added
