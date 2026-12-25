@@ -40,8 +40,8 @@ claude plugin install doc-guardian@che-plugin-devtools
 xcrun swift test --package-path plugins/harness-devtools/app-tools \
   --scratch-path "$HOME/Library/Caches/harness-devtools/app-tools"       # 122 項，會實際建置 App；沒有 XcodeGen 時略過 4 項
 bash    plugins/harness-devtools/scripts/test-resolve-marketplace.sh     # 149
-bash    plugins/harness-devtools/scripts/test-one-release.sh             # 70
-bash    plugins/harness-devtools/scripts/test-plugin-release-check.sh    # 82
+bash    plugins/harness-devtools/scripts/test-one-release.sh             # 130
+bash    plugins/harness-devtools/scripts/test-plugin-release-check.sh    # 85
 bash    plugins/harness-devtools/scripts/test-signing-identity.sh        # 65
 bash    plugins/harness-devtools/scripts/test-check-skill-references.sh  # 15
 bash    plugins/harness-devtools/scripts/test-check-skill-creator.sh     # 37（逾時與訊號的測試需要 perl）

@@ -195,11 +195,11 @@ binary（MCP server 或 CLI）和帶它的 plugin 永遠同一個版號，寫版
 }
 ```
 
-`plugin_dir` 的 `version` 不必再列。其他寫版號的地方都要列，包括同一個 repo 的 `.claude-plugin/marketplace.json` 裡這個 plugin 的 `version`（`plugin-update` 會寫那裡；漏列時 `check` 會拒絕）。`text` 在檔案裡只能出現一次，同一個檔案有好幾個 `"version"` 時把前一行一起寫進去，例如 `"\"name\": \"my-plugin\",\n      \"version\": \"{version}\""`。
+`plugin_dir` 的 `version` 不必再列。其他寫版號的地方都要列，包括同一個 repo 的 `.claude-plugin/marketplace.json` 裡這個 plugin 的 `version`（`plugin-update` 會寫那裡；漏列時 `prepare` 會拒絕，並收回它的 commit）。`text` 在檔案裡只能出現一次，同一個檔案有好幾個 `"version"` 時把前一行一起寫進去，例如 `"\"name\": \"my-plugin\",\n      \"version\": \"{version}\""`。
 
 `build` 把 `assets` 的檔案放進 `$RELEASE_OUT`；會把檔案送出去的動作（公證）放在 `notarize`。`prepare` 會把每個 macOS 程式的簽章身分與上一版比對（#107），變了就停下。
 
-plugin 在另一個 repo 時不寫 `plugin_dir`，發布之後跑 `plugin-update`。`plan` 會去讀這台電腦上那個 plugin 的版號；讀不到時它會說，號碼要自己確認比那個 plugin 大。
+plugin 在另一個 repo 時不寫 `plugin_dir`，發布之後跑 `plugin-update`。`plan` 會找出這台電腦上那個 plugin，讀它已發布的版號（可能要幾分鐘）；讀不到時它會說是哪一個，號碼要自己確認比那個 plugin 大。
 
 CI 跑 `one-release.sh check`：號碼不一致，或那個號碼沒有公開的 release，就失敗。它只需要讀取權限，環境裡要有 `GH_TOKEN`。
 
