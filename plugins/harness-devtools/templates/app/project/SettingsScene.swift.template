@@ -1,0 +1,7 @@
+        #if os(macOS)
+        Settings {
+            LaunchAtLoginToggle()
+                .padding()
+                .frame(minWidth: 320, alignment: .leading)
+        }
+        #endif

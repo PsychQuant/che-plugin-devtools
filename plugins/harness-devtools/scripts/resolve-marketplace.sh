@@ -5,13 +5,13 @@
 #   source "$CLAUDE_PLUGIN_ROOT/scripts/resolve-marketplace.sh"
 #
 #   resolve_marketplace_root che-plugin-devtools
-#   # → /Users/che/Developer/che-plugin-devtools
+#   # → ~/Developer/PsychQuantAgent/che-plugin-devtools
 #
 #   list_marketplaces
 #   # → one name per line
 #
 #   find_plugin_marketplace harness-devtools
-#   # → che-plugin-devtools|/Users/che/Developer/che-plugin-devtools|/Users/che/Developer/che-plugin-devtools/plugins/harness-devtools
+#   # → che-plugin-devtools|~/Developer/PsychQuantAgent/che-plugin-devtools|~/Developer/PsychQuantAgent/che-plugin-devtools/plugins/harness-devtools
 #   #   three fields since #18: name|root|plugin_dir — the third is the manifest's
 #   #   plugins[].source resolved against root (with a plugins/<name> fallback for
 #   #   entry-less / non-local / unreadable cases), never a bare layout guess
@@ -50,7 +50,7 @@
 # ADDING A MARKETPLACE
 #   Nothing to do. A marketplace is discovered by its own
 #   `.claude-plugin/marketplace.json` — the `name` field in that file is the
-#   authoritative identity. Put the repo under ~/Developer (one or two levels
+#   authoritative identity. Put the repo under ~/Developer (one to three levels
 #   deep) and it resolves.
 #
 #   Before #20 this file carried TWO hand-synced hardcoded lists (a name list
@@ -71,18 +71,46 @@
 
 set -u
 
-# Where marketplaces live, relative to $HOME. Repos are found one or two
-# directory levels down (hence -maxdepth 4: <level>/<level>/.claude-plugin/f):
-# depth 2 is required — bestasr lives at bestASR-project/bestASR, che-ical-mcp at
-# che-mcps/che-ical-mcp. Not a variable-held glob (see WHY find(1) above).
+# Where marketplaces live, relative to $HOME. Repos are found one to three
+# directory levels down (<level>/<level>/<level>/.claude-plugin/f is depth 5):
+# bestasr lives at bestASR-project/bestASR, and the che-mcps umbrella keeps its
+# servers at che-mcps/mcps/<server> (#85 — with two levels only, those checkouts
+# were never indexed and plugin-update could not resolve the one the user stood
+# in). Not a variable-held glob (see WHY find(1) above).
 MARKETPLACE_SEARCH_ROOT="${MARKETPLACE_SEARCH_ROOT:-$HOME/Developer}"
 
 # Every marketplace.json under the search root, one path per line.
-# Prunes keep the depth-4 walk at ~0.06s; without them it is ~0.18s.
+# The name prunes kept the two-level walk at ~0.06s on the author's machine;
+# without them it was ~0.18s (measured before #85).
+#
+# The third level is reached WITHOUT walking the whole tree one level deeper.
+# In find(1), `*` in -path also matches `/`, so "<root>/*/*/*/*" is true for
+# everything at depth 4 or below; the last clause prunes every such entry that is
+# not a .claude-plugin directory. The only depth-5 entries find ever reads are the
+# contents of a depth-4 .claude-plugin — where a three-level checkout keeps its
+# manifest. Measured on a synthetic tree of ~100k files (GNU find): -maxdepth 4
+# 34ms, plain -maxdepth 5 175ms, this form 49ms (#85).
+#
+# The pattern must match the paths find prints, so find starts from the same
+# string the pattern starts with: the root without trailing slashes. (BSD find
+# given `dir/` prints `dir//a/b/c`; with `*` matching empty, "dir/*/*/*/*" would
+# then match at depth 3 and prune the very checkouts this is meant to find.)
+# The root's own glob characters ([ ] * ? \) are backslash-escaped in the
+# pattern, which GNU and BSD find both honour in -path, so a root named e.g.
+# `g[1]` is matched literally and prunes exactly like any other. The pattern can
+# never match above depth 4, so it cannot hide a shallower checkout.
 _marketplace_manifests() {
-  find "$MARKETPLACE_SEARCH_ROOT" -mindepth 1 -maxdepth 4 \
+  local root="$MARKETPLACE_SEARCH_ROOT" pat
+  while [ "${root%/}" != "$root" ]; do root="${root%/}"; done
+  case "$root" in
+    *'['*|*']'*|*'*'*|*'?'*|*'\'*)
+      pat=$(printf '%s\n' "$root" | sed 's/[][*?\\]/\\&/g') ;;
+    *) pat="$root" ;;
+  esac
+  find "${root:-/}" -mindepth 1 -maxdepth 5 \
     \( -name .git -o -name node_modules -o -name .build -o -name .venv \) -prune -o \
-    -type f -name marketplace.json -path '*/.claude-plugin/*' -print 2>/dev/null
+    -type f -name marketplace.json -path '*/.claude-plugin/*' -print -o \
+    -path "$pat/*/*/*/*" ! -name .claude-plugin -prune 2>/dev/null
 }
 
 # The top-level "name" of a marketplace.json, or non-zero if it has none.
