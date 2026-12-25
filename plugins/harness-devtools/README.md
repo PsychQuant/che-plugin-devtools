@@ -1,6 +1,6 @@
 # harness-devtools
 
-harness-devtools 2.11.0 提供 29 個 Claude Code 技能，協助開發者建置、發布與更新工具。
+harness-devtools 3.0.0 提供 29 個 Claude Code 技能，協助開發者建置、發布與更新工具。
 
 ## 安裝
 
@@ -45,8 +45,8 @@ harness-devtools 2.11.0 提供 29 個 Claude Code 技能，協助開發者建置
 |---|---|
 | 還不存在 | `plugin-create` |
 | 檔案在某個原始碼 repo 裡，**沒進過任何 marketplace** | `plugin-deploy`（首次上架）|
-| 已在 marketplace，這次改了 skill / rule / hook | `plugin-update` |
-| 已在 marketplace，這次改的是它依賴的 binary | 先在 binary 的 repo 跑 `mcp-deploy`（CLI 專案用 `cli-deploy`），再 `plugin-update` |
+| 已在 marketplace，**沒有 binary**，這次改了 skill / rule / hook | `plugin-update` |
+| 已在 marketplace，**帶有 binary**，不論改的是 skill 還是 binary | 先在 binary 的 repo 跑 `mcp-deploy`（CLI 專案用 `cli-deploy`），再 `plugin-update`；兩者一律同號（#108）|
 
 **binary-backed 的 plugin 首次上架是三步，不是一步**，而順序是依賴不是偏好：
 
@@ -56,7 +56,7 @@ harness-devtools 2.11.0 提供 29 個 Claude Code 技能，協助開發者建置
                    ＝ 新使用者裝了 plugin 就壞）
 ② plugin-deploy 把 plugin 放進 marketplace repo、加 marketplace.json entry、push
        ↓
-③ plugin-update 之後每次改 plugin shell 都跑這個
+③ plugin-update 之後每次發版：先 ① 用新號碼發布 binary，再跑這個（只改 skill 也一樣，#108）
 ```
 
 怎麼判斷是不是 binary-backed（`scripts/plugin-binary-meta.sh` 的 `plugin_is_binary_backed`，#22）：
