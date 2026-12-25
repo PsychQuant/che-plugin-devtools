@@ -10,6 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `scripts/test-resolve-marketplace.sh`：不再讀執行它的機器上的 `~/Developer`。原本有八條斷言（`known marketplace → absolute path`、`macdoc resolves`、`discovers >= 20 marketplaces` 等）比對的是真實的 `$HOME/Developer` 底下的 checkout，機器上多一份同名 marketplace 的 clone、或根本沒有那些 repo，測試就失敗，與 resolver 無關。現在測試在暫存目錄建一個假的 `HOME`，裡面有每一種 checkout 形狀（aggregator、單一 plugin、兩層深且自報名稱與目錄名不同、同名巢狀、真的 linked git worktree、同一個 marketplace 的兩份獨立 checkout），所有斷言都對它跑；同名兩份 checkout 的案例只斷言「兩份都是候選、取第一個、有警告」，不斷言取到哪一個路徑。要檢查這台機器真實的 registry 時用 `RESOLVE_MARKETPLACE_TEST_LOCAL=1`，那一節的失敗標成 `[環境]`、不計入 FAIL，只有它失敗時 exit 3（#67、#77）。
 
+## [3.0.0] - 2026-12-25
+
+### Added
+
+- 新增 `scripts/one-release.sh`：一個程式完成 binary 與 plugin 的發版（`plan`、`prepare`、`publish`），另有 `check` 給 CI 用。設定寫在 repo 根目錄的 `.harness-release.json`。`prepare` 不會在 branch 上留下還沒發布的版號，建置後比對簽章身分 (#107, #108)。
+- 新增 `scripts/plugin-release-check.sh`：推送 plugin 之前檢查版號與 release (#108)。
+- 新增 `scripts/signing-identity.sh`：發布前比對簽章身分與 entitlements，換了身分就停下 (#107)。
+
+### Changed
+
+- **BREAKING**：plugin 與它的 binary 一律同號。`plugin-update` 把 pin 與 plugin version 都改成新 release 的號碼；號碼不同，或那個號碼的 release 不存在，就拒絕推送，wrapper 會退回最新版也一樣拒絕 (#108)。
+- `mcp-deploy`、`cli-deploy` 發布後固定更新帶這個 binary 的 plugin (#108)。
+- `plugin-deploy` 對帶 binary 的 plugin 不再問 patch／minor／major，version 就是 binary release 的號碼；拿掉「先 deploy plugin，之後再發 binary」(#108)。
+- `plugin-upgrade` 不再自己升帶 binary 的 plugin 的版號，也不再直接 `git push`，改由 `mcp-deploy`／`plugin-update` 做 (#108)。
+- 還是 draft 的 release 不再算已發布 (#108)。
+
 ## [2.11.0] - 2026-12-24
 
 ### Added

@@ -17,7 +17,8 @@
 #   DEVELOPER_ID    — codesigning identity, e.g. "Developer ID Application: Your Name (TEAMID)"
 #   NOTARY_PROFILE  — notarytool keychain profile name (set up via: xcrun notarytool store-credentials <name> ...)
 #
-# Optional env var:
+# Optional env vars:
+#   SIGNING_IDENTIFIER — overrides the fixed identifier below
 #   ENTITLEMENTS    — entitlements .plist path (default: "Sources/CheICalMCP/Entitlements.plist")
 
 set -euo pipefail
@@ -26,6 +27,18 @@ BINARY="${1:?Usage: $0 <path/to/binary>}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 ENTITLEMENTS="${ENTITLEMENTS:-$PROJECT_DIR/Sources/CheICalMCP/Entitlements.plist}"
+
+# The signing identifier is one fixed value (#107). macOS keeps a permission with the identifier and the certificate of the
+# program: when either changes, every permission users gave stops working, although System Settings still shows it as on.
+# Never derive it from the file name or the build, which is what codesign does without --identifier.
+DEFAULT_IDENTIFIER="{{SIGNING_IDENTIFIER}}"
+IDENTIFIER="${SIGNING_IDENTIFIER:-$DEFAULT_IDENTIFIER}"
+case "$IDENTIFIER" in
+    ''|*[!A-Za-z0-9._-]*)
+        echo "Error: the signing identifier is not set: replace the placeholder in DEFAULT_IDENTIFIER (got '$IDENTIFIER')." >&2
+        echo "       Use the one of the last release: codesign -dv <released binary> 2>&1 | grep ^Identifier=" >&2
+        exit 1 ;;
+esac
 
 # Pre-flight: required env vars
 if [[ -z "${DEVELOPER_ID:-}" ]]; then
@@ -87,6 +100,7 @@ echo ""
 # Step 1: codesign with hardened runtime
 echo "[1/4] Signing with Developer ID + hardened runtime..."
 codesign --force \
+    --identifier "$IDENTIFIER" \
     --options runtime \
     --entitlements "$ENTITLEMENTS" \
     --sign "$DEVELOPER_ID" \
