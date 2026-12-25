@@ -616,7 +616,7 @@ Step 2 那行 `unreleased=… why=…` 決定用哪個問句模板——三個�
 question: "Binary repo `main` 累積 <Step 2 印出的 unreleased> 個未 release 的 commits (last release: v<Step 2 印出的 binary>)。Shell 沒改、marketplace.json 已同步。怎麼處理？"
 options:
   - "abort, release binary first (default, recommended)"
-    description: "exit; cd <Step 2 印出的 binary_repo>; ./scripts/release.sh v<next>; 完成後重跑 plugin-update（Phase 0.3 Case E 會拿新 release 跟 pin 比並提議 bump——pin 在 wrapper 字面或 wrapper 讀的 manifest key）"
+    description: "exit; 到 <Step 2 印出的 binary_repo> 跑 /harness-devtools:mcp-deploy（CLI 用 cli-deploy），號碼要大過 plugin 的 version; 完成後重跑 plugin-update（Phase 0.3 Case E 會拿新 release 跟 pin 比並提議 bump——pin 在 wrapper 字面或 wrapper 讀的 manifest key）"
   - "proceed anyway (force shell sync only)"
     description: "略過 binary release 提醒，繼續走 Phase 0.5+ 同步 shell（binary 仍是舊版）— 只適合純 documentation / shell-side bug fix 的情境"
   - "abort"
@@ -662,30 +662,32 @@ options:
 
 pin 的**來源**（Step 2 決定行的 `pinsrc=`；多支 wrapper 時是逗號串，**每個來源都要改**——che-telegram-mcp 兩支 wrapper 各有自己的 `DESIRED_VERSION`，只改一支會留下 helper 自己稱為 conflict 的狀態，#22 verify R3）決定 bump 改哪裡、以及選項怎麼標——三種來源封閉列舉，不得類推：
 
-| `pinsrc` 含 | bump 改的是 | bump 選項的標籤 | published `version` 會動嗎 |
+| `pinsrc` 含 | bump 改的是 | bump 選項的標籤 | plugin 的 `version` |
 |---|---|---|---|
-| `binary_version` / `binaryVersion` | `<PLUGIN_MANIFEST>` 該 key 那一行 | 「bump pin 到 vX（只改 `<key>`，plugin version 不動）」 | 否 |
-| `wrapper:<file>`（可多個） | 每支 wrapper 的 `DESIRED_VERSION="…"` 那一行（bin/；hook-only 佈局是 hooks/） | 「bump wrapper 的 DESIRED_VERSION 到 vX（N 支都改，plugin version 不動）」 | 否 |
-| `version` | `<PLUGIN_MANIFEST>` 的 `"version"` 那一行 | 「**這會改 plugin 的 version** 到 vX（此 plugin 的 wrapper 讀 version 當 binary pin）」 | **是**——Phase 2 會鏡像、Phase 4 會裝 |
+| `binary_version` / `binaryVersion` | `<PLUGIN_MANIFEST>` 該 key 那一行 | 「pin 與 plugin version 都改成 vX」 | 改成同一個號碼（見下） |
+| `wrapper:<file>`（可多個） | 每支 wrapper 的 `DESIRED_VERSION="…"` 那一行（bin/；hook-only 佈局是 hooks/） | 「wrapper 的 DESIRED_VERSION（N 支都改）與 plugin version 都改成 vX」 | 改成同一個號碼（見下） |
+| `version` | `<PLUGIN_MANIFEST>` 的 `"version"` 那一行 | 「**這會改 plugin 的 version** 到 vX（此 plugin 的 wrapper 讀 version 當 binary pin）」 | 就是 pin 本身——Phase 2 會鏡像、Phase 4 會裝 |
+
+**plugin 與它的 binary 一律同號（#108）。** Claude Code 依 plugin 自己的 version 決定要不要換掉已安裝的 plugin；只改 pin 時 version 不變，已安裝的 plugin 不會更新，使用者拿不到新的 binary。所以 pin 與 version 一起改成新 release 的號碼，沒有「只改 pin」這個選項。只改了 plugin（例如 skill）時也一樣：binary 用新號碼重新建置、發布一次，再把兩個號碼都改過去。
+
+以前兩個號碼不同的 plugin，下一次發版改成比兩邊都大的同一個號碼（例：plugin 1.14.0、binary 0.17.0 → 都是 1.15.0）。`scripts/plugin-release-check.sh next` 負責判斷：新 release 的號碼沒有大過**已發布的** plugin version 時，bump fence 會拒絕，並說出 binary 要用哪個號碼重新發布。
 
 wrapper 指向**多個 repo** 時不進 Case E（Step 2 印 `release_ahead=unknown`）、bump fence 也拒絕——latest 只來自一個 repo，卻會改每支 wrapper 的 pin。
 
-**預設選項依來源不同**：專用來源（前兩列）→ bump 是 `(default)`；`pinsrc` 含 `version` → **`proceed without bumping` 是 `(default)`**——改 published plugin version 比 issue 要的「bump pin」大（本機 13 個 binary-backed plugin 有 8 個是這一類；che-xcode-mcp 是 plugin 1.0.1 對 binary 0.3.0，binary 出 2.0.0 時預設把 plugin 也改成 2.0.0 不是使用者要的），不做預設（#22 verify R3）。
+**bump 一律是 `(default)`**：兩個號碼本來就要相同，三種來源改完的結果都一樣（#108 取代了 #22 verify R3 依來源分預設的做法）。
 
 ```
 question: "<repo> 的 latest release 是 v<release_ahead>，但 pin 還是 v<binary>（來源 <pinsrc>）；plugin version 目前是 <plugin version>。要 bump 嗎？"
 options:
-  - "<依上表的標籤>"                                    ← 專用來源時加 (default)
+  - "<依上表的標籤>"                                    ← 加 (default)
     description: "逐檔單行字面替換、不重排；寫入前先查 v<release_ahead> 的 release 真的有 wrapper 要抓的 asset（沒有就拒絕——bump 到漏傳 asset 的 release 正是 Phase 5 要抓的失敗）；bump 後回 Step 2 重跑（會落到 Case C，Phase 0.5 問怎麼 commit）"
-  - "bump pin 與 plugin version 一起到 v<release_ahead>"
-    description: "pin 所在的檔 + manifest 的 version 兩處同版（wrapper 字面 pin 時是兩個檔）；適合 che-keychain 這類 version == binaryVersion 慣例的 plugin。pinsrc 是 version 時與第一項等價；fence 拒絕把 version 改低（release 0.3.0 對上 version 2.0.0 是降版）"
-  - "proceed without bumping（pin 維持 v<binary>，本次只同步 shell）"   ← pinsrc 含 version 時加 (default)
-    description: "刻意 pin 舊版（新版有 regression）或 binary 節奏快於 plugin 時用；照 Step 2 那行印出的 shell_case 走；release-ahead 會記進 Phase 5 report，不會靜默"
+  - "proceed without bumping（pin 維持 v<binary>，本次只同步 shell）"
+    description: "刻意留在舊版（新版有 regression）時用；照 Step 2 那行印出的 shell_case 走；release-ahead 會記進 Phase 5 report，不會靜默"
   - "abort"
     description: "exit; 不動 anything（先 remove_plugin_ctx）"
 ```
 
-選 bump（前兩項）→ 跑下面的 fence（代入 `NEW_PIN` 與 `ALSO_VERSION`），然後**回 Step 2 重跑**：此時 `SHELL_DIRTY` 非空 → Case C → Phase 0.5 Case C/D 會問怎麼 commit。attended 下不在這裡 commit——commit 是 Phase 0.5 的事；**若在 Phase 0.5 選 abort，這個 bump 仍在工作樹**（fence 印出的 `git checkout -- <files>` 可復原；Phase 0.5 的 abort 選項描述都帶一句「本次若走過 Case E bump，改動仍在工作樹」）。
+選 bump（第一項）→ 跑下面的 fence（代入 `NEW_PIN`），然後**回 Step 2 重跑**：此時 `SHELL_DIRTY` 非空 → Case C → Phase 0.5 Case C/D 會問怎麼 commit。attended 下不在這裡 commit——commit 是 Phase 0.5 的事；**若在 Phase 0.5 選 abort，這個 bump 仍在工作樹**（fence 印出的 `git checkout -- <files>` 可復原；Phase 0.5 的 abort 選項描述都帶一句「本次若走過 Case E bump，改動仍在工作樹」）。
 選 `proceed without bumping` → 同 Case B 的 proceed：context 保留，照 Step 2 那行印出的 `shell_case=` 走（C → Phase 0.5；A → 印一句後 abort；B → 該子態的 Case B 模板），Phase 5 report 的 Phase 0.3 列寫 `E → not bumped`。
 
 ```bash
@@ -695,12 +697,10 @@ source "${CLAUDE_PLUGIN_ROOT:?}/scripts/resolve-marketplace.sh"
 load_plugin_ctx "$(plugin_ctx_path "$PLUGIN_NAME")" "$PLUGIN_NAME" || exit 1
 cd "$MP_ROOT" || exit 1
 source "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-binary-meta.sh" && command -v plugin_binary_pin >/dev/null 2>&1 || { echo "✗ 載不到 scripts/plugin-binary-meta.sh（plugin cache 不完整或檔案壞掉）— binary 判定無法進行；不得當成「非 binary-backed」" >&2; exit 1; }
-# 兩個代入值：NEW_PIN 是 Step 2 印出的 release_ahead（來自 gh，仍過 allowlist）；ALSO_VERSION 選了第二項才 yes。
+# 一個代入值：NEW_PIN 是 Step 2 印出的 release_ahead（來自 gh，仍過 allowlist）。plugin 的 version 由這個 fence 自己升（#108），不是選項。
 # 這個 fence 只在 attended 下跑、只改檔不 commit——commit 是 Phase 0.5 的事（無人值守的自動 bump 已於 #22 verify R11 後拿掉）
 NEW_PIN='<release_ahead-from-step-2>'
-ALSO_VERSION='no'
 case "$NEW_PIN" in ''|'<release_ahead-from-step-2>'|.*|-*|*[!0-9A-Za-z.+-]*) echo "✗ NEW_PIN 未代入或不合法（只接受 [0-9A-Za-z.+-]）" >&2; exit 1 ;; esac
-case "$ALSO_VERSION" in yes|no) ;; *) echo "✗ ALSO_VERSION 只能是 yes 或 no" >&2; exit 1 ;; esac
 [ "${IDD_ALL_UNATTENDED:-}" != 1 ] || { echo "AUDIT: Phase 0.3 Case E bump fence refused under unattended — a pin bump needs a human" >&2; exit 75; }
 [ -n "$PLUGIN_MANIFEST" ] || { echo "✗ Case E: $PLUGIN_DIR 沒有 plugin manifest" >&2; exit 1; }
 clean() { printf '%s' "$1" | LC_ALL=C tr -d '[:cntrl:]\\' | LC_ALL=C cut -c1-80; }
@@ -747,13 +747,14 @@ case "$REPOS" in *"|"*) refuse "wrapper 指向多個 repo（${REPOS}）— v${NE
 plugin_binary_repo "$PLUGIN_DIR" >/dev/null; case $? in 2|4) refuse "下載點指向多個 repo 或 repo 判不出 — v${NEW_PIN} 不能歸屬到單一 repo，不自動改；手動逐 wrapper 處理" ;; esac
 TOUCHES_VERSION=no; case "$KEYS" in *"|version|"*) TOUCHES_VERSION=yes ;; esac
 KEYDESC=$(printf '%s' "$TARGETS" | sed 's/^.*|//' | awk '!seen[$0]++' | paste -sd+ -)
-if [ "$TOUCHES_VERSION" = yes ] && [ "$ALSO_VERSION" = yes ]; then echo "ℹ pin 就是 version 欄位本身；「一起 bump」與「只 bump pin」在這個 plugin 上是同一件事"; ALSO_VERSION=no; fi
 if [ "$TOUCHES_VERSION" = yes ]; then echo "⚠ 這個 plugin 的 wrapper 讀 version 當 binary pin：bump 會改 **published plugin version** ${CUR_VERSION} → ${NEW_PIN}（Phase 2 鏡像、Phase 4 安裝）"; fi
-# 「一起 bump」只證明 release > pin，沒證明 release > plugin version：version 2.0.0 對上 release 0.3.0 是降版，不是 bump（#22 verify R1）
-if { [ "$ALSO_VERSION" = yes ] || [ "$TOUCHES_VERSION" = yes ]; } && [ -n "$CUR_VERSION" ]; then
-    version_gt "$CUR_VERSION" "$NEW_PIN"; VG_RC=$?
-    [ "$VG_RC" = 0 ] && refuse "plugin version ${CUR_VERSION} 比目標 ${NEW_PIN} 新 — 這會把 version 降版；改選「只 bump pin」（pinsrc 是 version 時只能 abort 或手動）"
-    [ "$VG_RC" = 2 ] && refuse "plugin version '${CUR_VERSION}' 與 '${NEW_PIN}' 不是 x.y.z 形，無法確認不是降版 — 改選「只 bump pin」或手動改"
+# pin 變了，plugin 的 version 一定跟著升（#108）：version 沒變時 Claude Code 不會換掉已安裝的 plugin，新的 pin 到不了使用者。
+# version 就是 pin 時（TOUCHES_VERSION）上面的目標已經包含它；其他的改成與新 pin 同號；新 pin 沒有大過目前的 version 時拒絕，因為 version 不能往下
+if [ "$TOUCHES_VERSION" = yes ]; then SET_VERSION=no; NEW_VERSION=$NEW_PIN
+else
+    SET_VERSION=yes
+    NEW_VERSION=$(bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" next --version "${CUR_VERSION:-none}" --new-pin "$NEW_PIN" --plugin-dir "$PLUGIN_DIR" 2>&1) \
+      || refuse "plugin version '${CUR_VERSION}' 不能改成 v${NEW_PIN}：$(printf '%s\n' "$NEW_VERSION" | head -1)"
 fi
 # asset 預檢（#22 verify R3）：目標 release 得真的有每支 wrapper 要抓的 asset——bump 到漏傳 asset 的 release 正是 Phase 5 要抓的失敗，本 fence 不製造它。
 # 宣告的 asset 名（RELEASE_ASSET= / ASSET_NAME= / BINARY_NAME=）才核對；沒宣告的說「未預檢」，不猜。missing 拒絕、unknown 放行並印出
@@ -772,14 +773,14 @@ done <<EOF
 $ROWS
 EOF
 [ "$ASSET_STATE" != missing ] || refuse "release v${NEW_PIN} 缺至少一支 wrapper 宣告的 asset（見上方 ✗）"
-FILES=$(printf '%s' "$TARGETS" | sed 's/|[^|]*$//' | awk '!seen[$0]++'); [ "$ALSO_VERSION" = yes ] && FILES=$(printf '%s\n%s\n' "$FILES" "$PLUGIN_MANIFEST" | awk '!seen[$0]++')
+FILES=$(printf '%s' "$TARGETS" | sed 's/|[^|]*$//' | awk '!seen[$0]++'); [ "$SET_VERSION" = yes ] && FILES=$(printf '%s\n%s\n' "$FILES" "$PLUGIN_MANIFEST" | awk '!seen[$0]++')
 REL=$(printf '%s\n' "$FILES" | sed "s|^$MP_ROOT/||" | tr '\n' ' ' | sed 's/ $//')
 # 逐檔單行字面替換：只動 `"<key>": "<old>"`（manifest）或 `DESIRED_VERSION="<old>"`（wrapper）那一行；**先全部驗、每個目標恰一命中才一起寫**，
-# 不 json.dump、不重排（#22 verify R2）。ALSO_VERSION 的 version 永遠在 manifest（wrapper 字面 pin 時就是第二個檔，#22 verify R3）
-python3 -I - "$OLD_PIN" "$NEW_PIN" "$ALSO_VERSION" "$CUR_VERSION" "$PLUGIN_MANIFEST" "$TARGETS" <<'PY'
+# 不 json.dump、不重排（#22 verify R2）。要一起升的 version 永遠在 manifest（wrapper 字面 pin 時就是第二個檔，#22 verify R3）
+python3 -I - "$OLD_PIN" "$NEW_PIN" "$SET_VERSION" "$CUR_VERSION" "$PLUGIN_MANIFEST" "$TARGETS" "$NEW_VERSION" <<'PY'
 import re, sys
 import os
-old, new, also, cur, manifest, targets = sys.argv[1:7]
+old, new, also, cur, manifest, targets, newver = sys.argv[1:8]
 # one buffer per FILE: every key that lives in the same file is replaced in that buffer, and each file is written once —
 # two plans for one manifest would each start from the original text and the second would undo the first (#22 verify R4)
 bufs = {}; order = []
@@ -811,7 +812,7 @@ if also == "yes":
     pv = re.compile(r'("version"[ \t]*:[ \t]*")' + re.escape(cur) + r'(")')
     if len(pv.findall(text)) != 1:
         sys.exit("refuse: version=%s not found exactly once in %s — nothing written" % (cur, manifest))
-    bufs[manifest] = pv.sub(lambda mo: mo.group(1) + new + mo.group(2), text, count=1)
+    bufs[manifest] = pv.sub(lambda mo: mo.group(1) + newver + mo.group(2), text, count=1)
 # write each file via a temp file + atomic replace; if any step fails, say exactly which files ARE changed — never claim
 # "nothing written" once the first file went through (#22 verify R5)
 import os, stat, tempfile
@@ -846,7 +847,7 @@ NOWP=$(plugin_binary_pin "$PLUGIN_DIR" "$PLUGIN_MANIFEST"); NOW_RC=$?; NOW=${NOW
 if [ "$NOW_RC" != 0 ] || [ "$NOW" != "$NEW_PIN" ]; then
     refuse_after_write "寫入後重讀 pin 得 '$(clean "$NOWP")'（rc ${NOW_RC}），不是 v${NEW_PIN} — 不 commit"
 fi
-echo "→ Phase 0.3 Case E: ${KEYDESC}: $(clean "$OLD_PIN") → $(clean "$NOW") in ${REL}; version: $([ "$ALSO_VERSION" = yes ] || [ "$TOUCHES_VERSION" = yes ] && printf '%s' "$NEW_PIN" || printf '%s (unchanged)' "$(clean "${CUR_VERSION:-?}")")"
+echo "→ Phase 0.3 Case E: ${KEYDESC}: $(clean "$OLD_PIN") → $(clean "$NOW") in ${REL}; version: $(clean "${CUR_VERSION:-?}") → ${NEW_VERSION}"
 printf '%s\n' "$FILES" | while IFS= read -r F; do [ -n "$F" ] && git --literal-pathspecs diff --stat -- "$F"; done
 echo "→ 回 Phase 0.3 Step 2 重跑（會落到 Case C；Phase 0.5 會問怎麼 commit 這個改動）。要放棄：git checkout -- ${REL}"
 ```
@@ -1007,6 +1008,8 @@ PLUGIN_NAME='<plugin-name>'
 source "${CLAUDE_PLUGIN_ROOT:?}/scripts/resolve-marketplace.sh"
 load_plugin_ctx "$(plugin_ctx_path "$PLUGIN_NAME")" "$PLUGIN_NAME" || exit 1
 cd "$MP_ROOT" || exit 1
+# #108: a changed pin goes out only with a raised plugin version, and only to a release that exists
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" publish --plugin-dir "$PLUGIN_DIR" || { echo "✗ Phase 0.5: 沒有 push（原因在上一行 PUBLISH:）— 修好並 commit 後重跑本 fence（檢查看的是要推出去的 commit）；說讀不出 repository 時，確認 wrapper 從哪個 repo 下載，在上面那個指令加 --repo owner/repo；是 unchecked 時，先用 gh release view 確認 pin 指的 release 存在而且有那個檔，再加 --release-checked" >&2; exit 1; }
 git push && echo "→ Phase 0.5: pushed $(git rev-parse --abbrev-ref HEAD) in $MP_ROOT"
 ```
 
@@ -1379,7 +1382,7 @@ while IFS='|' read -r wdir wfile asset inst repo pin src; do
                 echo "⚠️  $REPO_BASENAME main has $UNRELEASED unreleased commits since v$BINARY_VERSION (pin source: ${BINARY_PIN_SRC})"
                 echo "   Recent unreleased commits:"
                 git -C "$BINARY_REPO_PATH" log "v$BINARY_VERSION..main" --oneline 2>/dev/null | head -5 | sed 's/^/      /'
-                echo "   → cd $BINARY_REPO_PATH && ./scripts/release.sh v<next>"
+                echo "   → release it from $BINARY_REPO_PATH with /harness-devtools:mcp-deploy (a CLI: cli-deploy), above the version of the plugin"
                 echo "     then bump the pin (${BINARY_PIN_SRC}) + re-run plugin-update"
             fi
         else
@@ -1697,6 +1700,8 @@ else
     # 或 matching 下會在本地 branch 名 ≠ upstream 名時開新分支或什麼都不推卻 rc 0；`origin HEAD` 同樣開新分支（#19 R2/R3）。
     # push 之後再驗 @{u} == HEAD 才印成功——成功訊息必須是量出來的，不是宣告的。
     REMOTE=${UPSTREAM%%/*}; RBRANCH=${UPSTREAM#*/}
+    # #108: a changed pin goes out only with a raised plugin version, and only to a release that exists
+    bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" publish --plugin-dir "$PLUGIN_DIR" --base "$UPSTREAM" || { echo "✗ Phase 2: 沒有 push（原因在上一行 PUBLISH:）— 修好並 commit 後重跑本 fence（檢查看的是要推出去的 commit）；說讀不出 repository 時，確認 wrapper 從哪個 repo 下載，在上面那個指令加 --repo owner/repo；是 unchecked 時，先用 gh release view 確認 pin 指的 release 存在而且有那個檔，再加 --release-checked" >&2; exit 1; }
     git push "$REMOTE" "HEAD:refs/heads/$RBRANCH" || { echo "✗ Phase 2: push to $UPSTREAM failed（鏡像 commit 仍在本地 HEAD，重跑本 fence 會再推）" >&2; exit 1; }
     if [ "$(git rev-parse '@{u}' 2>/dev/null)" = "$(git rev-parse HEAD)" ]; then
         echo "→ Phase 2: marketplace.json mirrored to v${NEW_VERSION}, pushed — $UPSTREAM == HEAD (verified)"

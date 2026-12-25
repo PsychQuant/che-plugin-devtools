@@ -5,7 +5,7 @@ description: |
   Use when: 某個 mcp__* tool 叫得出來但回錯誤或結果不對；被 permission denied 擋掉；「這個 MCP tool 壞了」「為什麼回權限錯誤」「debug MCP」。
   與鄰近 skill 的分工：完全連不上先跑 mcp-diagnose；本 skill 針對單一 tool 的行為問題；全面回歸驗證用 mcp-test。
 argument-hint: <mcp-server-name> [error-message]
-allowed-tools: Bash(sdef:*), Bash(osascript:*), Bash(claude mcp:*), Bash(pkill:*), Bash(swift:*), Bash(tccutil:*), Bash(open:*), Bash(lipo:*), Bash(file:*), Bash(shasum:*), Bash(cp:*), Bash(chmod:*), Bash(rm:*), Bash(ls:*), Bash(grep:*), Bash(codesign:*), Read, Write, Grep, Glob
+allowed-tools: Bash(sdef:*), Bash(osascript:*), Bash(claude mcp:*), Bash(pkill:*), Bash(swift:*), Bash(bash:*), Bash(tccutil:*), Bash(open:*), Bash(lipo:*), Bash(file:*), Bash(shasum:*), Bash(cp:*), Bash(chmod:*), Bash(rm:*), Bash(ls:*), Bash(grep:*), Bash(codesign:*), Read, Write, Grep, Glob
 ---
 
 # MCP Debug - 功能除錯
@@ -317,10 +317,10 @@ fi
 #### 複製到 ~/bin
 
 ```bash
-cp mcpb/server/$BINARY_NAME ~/bin/$BINARY_NAME
-chmod +x ~/bin/$BINARY_NAME
-codesign --force --sign - ~/bin/$BINARY_NAME
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" install --from mcpb/server/$BINARY_NAME --to ~/bin/$BINARY_NAME
 ```
+
+印出 `IDENTITY: changed`（exit 3）時，先前給過的權限已經失效：把印出的步驟原樣告訴使用者（#107）。印出 `lacks entitlements` 時是另一回事：身分沒變，是重建的檔少了權限宣告，使用者不必重新授權；用專案的 `Entitlements.plist` 重簽再裝一次。
 
 #### 驗證同步
 
@@ -330,6 +330,8 @@ shasum -a 256 mcpb/server/$BINARY_NAME ~/bin/$BINARY_NAME
 file mcpb/server/$BINARY_NAME
 file ~/bin/$BINARY_NAME
 ```
+
+兩個 hash 要一致。例外只有一種：安裝時印了 `signature: signed again with DEVELOPER_ID`，那時 `~/bin` 那一份多了簽章，hash 一定不同，不算不一致。
 
 ### Step 3: 重啟 Server
 

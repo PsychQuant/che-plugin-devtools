@@ -4,7 +4,7 @@ description: |
   檢查並修復 MCP binary 的三處一致性：.build（編譯產物）→ mcpb/server（打包用）→ ~/bin（實際執行的那份）。可用 --check-only 只檢查不修改，必要時重新打包 .mcpb。
   與鄰近 skill 的分工：deploy 之後出現「明明改了卻沒生效」，多半就是這三處不同步——本 skill 專治此症。純粹裝不起來則先用 mcp-diagnose。
 argument-hint: [--check-only]
-allowed-tools: Read, Bash(swift:*), Bash(lipo:*), Bash(file:*), Bash(shasum:*), Bash(cp:*), Bash(rm:*), Bash(ls:*), Bash(chmod:*), Bash(mkdir:*), Bash(grep:*), Bash(cat:*), Bash(zip:*), Bash(unzip:*), Bash(codesign:*), Grep, Glob, AskUserQuestion
+allowed-tools: Read, Bash(swift:*), Bash(bash:*), Bash(lipo:*), Bash(file:*), Bash(shasum:*), Bash(cp:*), Bash(rm:*), Bash(ls:*), Bash(chmod:*), Bash(mkdir:*), Bash(grep:*), Bash(cat:*), Bash(zip:*), Bash(unzip:*), Bash(codesign:*), Grep, Glob, AskUserQuestion
 disable-model-invocation: true
 ---
 
@@ -114,6 +114,7 @@ lipo -info ~/bin/$BINARY_NAME 2>/dev/null
 
 **情況 A — mcpb/server 和 ~/bin 都是 universal**：
 - 直接比對 hash → 相同 = 一致
+- hash 不同而 `~/bin` 那一份是 Developer ID 簽章、`mcpb/server` 那一份是 ad-hoc（各跑一次 `codesign -dv`）：可能只差在上次安裝時重簽，看不出內容是否相同。照實說，問使用者要不要重新同步，不直接判成不一致
 
 **情況 B — mcpb/server 是 universal，~/bin 是 single-arch (arm64)**：
 - 從 mcpb/server 提取 arm64 slice 比對：
@@ -205,17 +206,13 @@ lipo -create \
 codesign --force --sign - mcpb/server/$BINARY_NAME
 
 # 複製到 ~/bin
-cp mcpb/server/$BINARY_NAME ~/bin/$BINARY_NAME
-chmod +x ~/bin/$BINARY_NAME
-codesign --force --sign - ~/bin/$BINARY_NAME
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" install --from mcpb/server/$BINARY_NAME --to ~/bin/$BINARY_NAME
 ```
 
 ### 選項 2: mcpb/server → ~/bin
 
 ```bash
-cp mcpb/server/$BINARY_NAME ~/bin/$BINARY_NAME
-chmod +x ~/bin/$BINARY_NAME
-codesign --force --sign - ~/bin/$BINARY_NAME
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" install --from mcpb/server/$BINARY_NAME --to ~/bin/$BINARY_NAME
 ```
 
 ### 選項 3: 完整重編譯
@@ -238,14 +235,13 @@ lipo -create \
 codesign --force --sign - mcpb/server/$BINARY_NAME
 
 # 複製到 ~/bin
-cp mcpb/server/$BINARY_NAME ~/bin/$BINARY_NAME
-chmod +x ~/bin/$BINARY_NAME
-codesign --force --sign - ~/bin/$BINARY_NAME
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/signing-identity.sh" install --from mcpb/server/$BINARY_NAME --to ~/bin/$BINARY_NAME
 ```
 
 > **重要**：`lipo -create` 和 `cp` 都會破壞 macOS code signature。
 > 未簽名的 binary 會被 macOS runtime enforcement 以 SIGKILL (exit 137) 終止。
-> 每次 lipo/cp 後必須執行 `codesign --force --sign -` 重新 ad-hoc 簽名。
+> lipo 之後要重新簽名。裝進 `~/bin` 一律用上面的 `signing-identity.sh install`：它保留原本的簽章，或用 `DEVELOPER_ID` 以先前的識別碼重簽，再與先前安裝的那一份比較（#107）。
+> 它印出 `IDENTITY: changed`（exit 3）時，先前給過的權限已經失效，把印出的步驟原樣告訴使用者。印出 `lacks entitlements` 時是另一回事：身分沒變，是重建的檔少了權限宣告，使用者不必重新授權；用專案的 `Entitlements.plist` 重簽再裝一次。exit 1 是沒有裝成功，或沒有比成功。
 
 ---
 
@@ -284,7 +280,7 @@ echo "=== Post-sync Verification ==="
 shasum -a 256 mcpb/server/$BINARY_NAME ~/bin/$BINARY_NAME
 ```
 
-兩者 hash 必須完全一致。
+兩者 hash 必須完全一致。例外只有一種：安裝時印了 `signature: signed again with DEVELOPER_ID`，那時 `~/bin` 那一份多了簽章，hash 一定不同，不算不一致。
 
 ### Step 2: 架構驗證
 
