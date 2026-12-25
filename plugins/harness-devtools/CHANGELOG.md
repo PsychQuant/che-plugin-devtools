@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- 新增 `scripts/one-release.sh`：一個程式完成 binary 與 plugin 的發版（`plan`、`prepare`、`publish`），另有 `check` 給 CI 用。設定寫在 repo 根目錄的 `.harness-release.json`。測試或建置失敗時收回 release commit，發布前比對簽章身分 (#107, #108)。
+- 新增 `scripts/one-release.sh`：一個程式完成 binary 與 plugin 的發版（`plan`、`prepare`、`publish`），另有 `check` 給 CI 用。設定寫在 repo 根目錄的 `.harness-release.json`。`prepare` 不會在 branch 上留下還沒發布的版號，建置後比對簽章身分 (#107, #108)。
 - 新增 `scripts/plugin-release-check.sh`：推送 plugin 之前檢查版號與 release (#108)。
 - 新增 `scripts/signing-identity.sh`：發布前比對簽章身分與 entitlements，換了身分就停下 (#107)。
 
