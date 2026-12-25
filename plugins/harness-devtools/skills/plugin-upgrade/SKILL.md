@@ -274,7 +274,9 @@ done
 
 ### Step 11: Version Bump
 
-根據變更幅度建議版本號：
+**plugin 帶有 binary（MCP server 或 CLI）時，不在這裡升版號（#108）**：plugin 與它的 binary 一律同號，只加了 skill 也一樣。commit 並 push 這次的改動（不動版號），然後跑 `/harness-devtools:mcp-deploy`（CLI 用 `cli-deploy`），由它以新號碼發布 binary，再把 plugin 更新成同一個號碼。跳過 Step 12。
+
+其他 plugin 根據變更幅度建議版本號：
 - 只修 hooks 格式 → patch（x.y.z+1）
 - 加了 rules/skills → minor（x.y+1.0）
 - 改了 agent 或 CLAUDE.md 架構 → minor
@@ -283,11 +285,7 @@ done
 
 ### Step 12: Deploy（呼叫 plugin-update）
 
-自動執行 plugin-update 的流程：
-1. `git add` + `git commit`
-2. `git push`
-3. `claude plugin marketplace update`
-4. `claude plugin install`（或 `update`）
+commit 這次的改動，然後用 Skill 工具跑 `/harness-devtools:plugin-update {name}`。推送、marketplace 與已安裝的 plugin 都由它更新，推送前它會檢查版號與 release；不要自己 `git push` 跳過那個檢查。
 
 提醒用戶重啟 Claude Code。
 
