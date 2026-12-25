@@ -7,14 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-25
+
 ### Added
+
 - `scripts/test-plugin-health-snippets.sh`（16 條斷言）：從 SKILL.md 取出 Phase 3 的區塊，對暫存的 marketplace 執行（#26）。
 - `scripts/test-sign-pipeline-snippets.sh`（28 條斷言）：從 SKILL.md 取出 Step 3.2 的兩個區塊（填 `{{TARGET_NAME}}`、填 `{{SIGNING_IDENTIFIER}}`）實際執行，再跑裝好的腳本到 keychain 檢查為止；簽章與公證本身不在測試範圍（#36）。
 
 ### Changed
+
 - `plugin-update` Phase 0.1：找不到 plugin 時的 abort 訊息補齊 #91 留下的七項（#95）。開頭改成「搜尋範圍內找到的 marketplace 都沒有列出 plugin」（marketplace 可能已註冊、只是在範圍外）；範圍寫成規則（`<repo>/.claude-plugin/marketplace.json`，`<repo>` 是根目錄本身或底下一到三層的任何目錄，略過的四種目錄除外），不再像兩條精確路徑；說明 `.git`、`node_modules`、`.build`、`.venv` 不進去，以及只搜到這一層的理由；處方改成「把 `MARKETPLACE_SEARCH_ROOT` 設成那份 checkout 本身（含 `.claude-plugin` 的目錄）再跑 Step 0.1」，設成更上層時 checkout 要在三層以內，並提醒同一個值要在之後每個 block 都設著（每個 block 的 `load_plugin_ctx` 都以當時的 `MARKETPLACE_SEARCH_ROOT` 重建索引再驗）。搜尋根改用 `printf '%s\n'` 印出並保留反斜線（原本經 `clean` 會被拿掉）。`scripts/test-plugin-update-fences.sh` 加 26 條斷言（含反斜線根目錄，以及範圍外的 marketplace 在指過去之後解析得到），`openspec/specs/marketplace-discovery/spec.md` 同步。
 
 ### Fixed
+
 - `plugin-health`：Phase 3 的版本同步檢查遇到沒有 `version` 的 marketplace entry 會 `KeyError`，整段一行結果都印不出來。改用 `.get`，這種 entry 另外印一行「marketplace.json entry has no version」，其他 plugin 照常回報。這是 #26 列舉中的第 2 項，第 1、3–6、8、9 項未處理（#26）。
 - `mcp-sign-pipeline`：Step 3.2 裝進專案的 `scripts/sign-and-notarize.sh`，`ENTITLEMENTS` 的預設值寫死成 `Sources/CheICalMCP/Entitlements.plist`，而 Step 3.1 把 plist 放在 `Sources/$TARGET_NAME/`。target 不叫 `CheICalMCP` 的專案沒設 `ENTITLEMENTS` 就直接跑會停在「entitlements file not found」。模板改用 `{{TARGET_NAME}}`，Step 3.2 由 `cp` 改為 `sed` 代換；`TARGET_NAME` 是空的，或含英數與 `.` `_` `-` 以外的字元時，先停下不寫檔。已經用舊版裝好的專案不會自動更新，要重跑 Step 3.2 或手動改那一行（#36）。
 - `scripts/test-resolve-marketplace.sh`：不再讀執行它的機器上的 `~/Developer`。原本有八條斷言（`known marketplace → absolute path`、`macdoc resolves`、`discovers >= 20 marketplaces` 等）比對的是真實的 `$HOME/Developer` 底下的 checkout，機器上多一份同名 marketplace 的 clone、或根本沒有那些 repo，測試就失敗，與 resolver 無關。現在測試在暫存目錄建一個假的 `HOME`，裡面有每一種 checkout 形狀（aggregator、單一 plugin、兩層深且自報名稱與目錄名不同、同名巢狀、真的 linked git worktree、同一個 marketplace 的兩份獨立 checkout），所有斷言都對它跑；同名兩份 checkout 的案例只斷言「兩份都是候選、取第一個、有警告」，不斷言取到哪一個路徑。要檢查這台機器真實的 registry 時用 `RESOLVE_MARKETPLACE_TEST_LOCAL=1`，那一節的失敗標成 `[環境]`、不計入 FAIL，只有它失敗時 exit 3（#67、#77）。

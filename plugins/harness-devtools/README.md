@@ -1,6 +1,6 @@
 # harness-devtools
 
-harness-devtools 3.0.0 提供 29 個 Claude Code 技能，協助開發者建置、發布與更新工具。
+harness-devtools 3.0.1 提供 29 個 Claude Code 技能，協助開發者建置、發布與更新工具。
 
 ## 安裝
 
