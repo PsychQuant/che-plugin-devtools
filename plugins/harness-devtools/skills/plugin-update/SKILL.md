@@ -1821,23 +1821,24 @@ MISSING_COMPONENTS=()
 #   `name`              — backtick-quoted reference
 #   /name               — bare slash command form
 #   /plugin-name:name   — plugin-namespace form (typical in installed clients)
+#   `plugin-name:name`  — backtick-quoted namespace form without the slash (how the skill list shows it, #82)
 #   @name               — agent reference
 #   - **name**          — markdown bold list entry
 while IFS= read -r s; do [ -n "$s" ] || continue
     name_ok "$s" || { SKIPPED="$SKIPPED 4(skill 名含非法字元:$s)"; continue; }; s=$(re_esc "$s")
-    grep -qE "\`$s\`|/${s}\b|/[a-z0-9_-]+:${s}\b|^- \*\*$s\*\*" "$README" 2>/dev/null || MISSING_COMPONENTS+=("skill:$s")
+    grep -qE "\`$s\`|/${s}\b|/[a-z0-9_-]+:${s}\b|\`[a-z0-9_-]+:${s}\`|^- \*\*$s\*\*" "$README" 2>/dev/null || MISSING_COMPONENTS+=("skill:$s")
 done <<EOF
 $ACTUAL_SKILLS
 EOF
 while IFS= read -r a; do [ -n "$a" ] || continue
     name_ok "$a" || { SKIPPED="$SKIPPED 4(agent 名含非法字元:$a)"; continue; }; a=$(re_esc "$a")
-    grep -qE "\`$a\`|@$a\b|/[a-z0-9_-]+:${a}\b|^- \*\*$a\*\*" "$README" 2>/dev/null || MISSING_COMPONENTS+=("agent:$a")
+    grep -qE "\`$a\`|@$a\b|/[a-z0-9_-]+:${a}\b|\`[a-z0-9_-]+:${a}\`|^- \*\*$a\*\*" "$README" 2>/dev/null || MISSING_COMPONENTS+=("agent:$a")
 done <<EOF
 $ACTUAL_AGENTS
 EOF
 while IFS= read -r c; do [ -n "$c" ] || continue
     name_ok "$c" || { SKIPPED="$SKIPPED 4(command 名含非法字元:$c)"; continue; }; c=$(re_esc "$c")
-    grep -qE "/${c}\b|\`/${c}\`|/[a-z0-9_-]+:${c}\b" "$README" 2>/dev/null || MISSING_COMPONENTS+=("command:$c")
+    grep -qE "/${c}\b|\`/${c}\`|/[a-z0-9_-]+:${c}\b|\`[a-z0-9_-]+:${c}\`" "$README" 2>/dev/null || MISSING_COMPONENTS+=("command:$c")
 done <<EOF
 $ACTUAL_COMMANDS
 EOF
