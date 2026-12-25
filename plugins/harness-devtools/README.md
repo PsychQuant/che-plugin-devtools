@@ -1,6 +1,6 @@
 # harness-devtools
 
-harness-devtools 3.0.1 提供 29 個 Claude Code 技能，協助開發者建置、發布與更新工具。
+harness-devtools 3.0.1 提供 30 個 Claude Code 技能，協助開發者建置、發布與更新工具。
 
 ## 安裝
 
@@ -35,7 +35,7 @@ harness-devtools 3.0.1 提供 29 個 Claude Code 技能，協助開發者建置�
 
 ## 先看這個：哪個 skill、什麼順序
 
-下面的表把 29 個 skill 逐條列出，但**逐條列表答不出「現在該跑哪一個」**——
+下面的表把 30 個 skill 逐條列出，但**逐條列表答不出「現在該跑哪一個」**——
 而選錯的代價不對稱：`plugin-update` 對一個還沒上架的 plugin 會走進錯誤的 repo
 （#16）。
 
@@ -118,7 +118,8 @@ binary（che-telegram-mcp 兩支 wrapper），Phase 1.5 與 Phase 5 逐 wrapper 
 | `/harness-devtools:mcp-deploy` | 編譯、打包 mcpb、建立 GitHub Release |
 | `/harness-devtools:mcp-publish` | 發布到官方 MCP Registry 及第三方平台（Glama、awesome-mcp-servers）|
 | `/harness-devtools:mcp-install` | 從 GitHub Release 安裝到 `~/bin` |
-| `/harness-devtools:mcp-upgrade` | 把既有 MCP Server 升到最新（protocol、SDK 與依賴、結構、新功能）；先出報告再改，Claude 可自行啟動 |
+| `/harness-devtools:mcp-update` | 只升版：protocol、SDK 與依賴升到最新，做到開好 PR；Claude 可自行啟動 |
+| `/harness-devtools:mcp-upgrade` | 改善結構與加新功能：先出報告，你挑選後才改 |
 | `/harness-devtools:mcp-sync` | 同步 binary（`.build` → `mcpb/server` → `~/bin` 一致性）|
 | `/harness-devtools:mcp-test` | 完整功能測試（驗證所有 tools）|
 | `/harness-devtools:mcp-diagnose` | 連線診斷（連線、binary、基本呼叫）|

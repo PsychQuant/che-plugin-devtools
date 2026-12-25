@@ -109,37 +109,18 @@ curl -L -o ~/bin/Binary https://github.com/.../releases/download/v1.2.0/Binary
 
 ---
 
-## mcp-upgrade 設計
+## mcp-update 與 mcp-upgrade 的分法
 
-### 分析範圍
+| | update | upgrade |
+|---|---|---|
+| 做什麼 | 升到最新版，不加功能 | 改善結構、加功能 |
+| 誰決定結果對不對 | 測試 | 使用者 |
+| 誰啟動 | Claude 或使用者 | 只有使用者 |
+| 例子 | `plugin-update`、`mcp-update` | `plugin-upgrade`、`mcp-upgrade` |
 
-```
-依賴更新 (deps)     結構優化 (structure)    功能建議 (features)
-    │                     │                      │
-    ▼                     ▼                      ▼
-MCP SDK 版本         缺少 LICENSE?           批次操作?
-其他套件更新         缺少 CHANGELOG?         搜尋功能?
-```
+兩件事原本都在 `mcp-upgrade` 裡，升一個版本要先分析結構、想新功能、等使用者挑選。MCP protocol 每隔幾個月換版，升版要容易發生，所以分開（#116）。
 
-**為什麼分三類？**
-- 使用者可以選擇只看某一類
-- 不同類別的修復優先級不同
-- 避免報告過長
-
-### 功能建議邏輯
-
-```
-現有 tools 分析
-    │
-    ▼
-有 create_X 但沒有 create_X_batch? → 建議批次操作
-有 get_X 但沒有 search_X?          → 建議搜尋功能
-有 list_X 但沒有 get_X_detail?     → 建議詳情功能
-```
-
-**設計原則**：基於現有 tools 推斷缺失功能，而非通用建議
-
----
+例外：`cli-upgrade` 做的是升版，名字卻是 upgrade。改名會影響現有的使用者，另外處理。
 
 ## 除錯流程設計
 
