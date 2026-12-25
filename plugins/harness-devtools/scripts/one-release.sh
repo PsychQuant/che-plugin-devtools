@@ -3,12 +3,12 @@
 #
 #   one-release.sh check                       do all numbers agree, and does the release have its files? For CI, too
 #   one-release.sh plan                        what changed since the last release, and the next number
-#   one-release.sh prepare [--version x.y.z]   write the number everywhere, commit, test, build. Nothing leaves this computer,
-#                          [--new-identity]    and the branch is as before at the end: the commit is kept aside for publish
+#   one-release.sh prepare [--version x.y.z]   write the number everywhere, test, build. Nothing leaves this computer, and the
+#                          [--new-identity]    files are as before at the end. The release commit is made aside, on no branch
 #   one-release.sh publish --version x.y.z     notarize, release the binary, look at it, and push the branch last
 #   All take --dir <repository>, by default the current folder.
 #
-# No branch here ever keeps a number that is not released, so it cannot be pushed by mistake. The plugin is pushed last, so a plugin that users can get never names a release that is not there. When a step of publish
+# No branch here ever has a number that is not released, so it cannot be pushed by mistake. The plugin is pushed last, so a plugin that users can get never names a release that is not there. When a step of publish
 # fails, run it again: what is done already is looked at, not repeated.
 #
 # .harness-release.json at the top of the repository:
@@ -20,7 +20,8 @@
 #   notarize       optional. The first command that sends anything away, so it runs in publish. It may change $RELEASE_OUT
 #   assets         the names of those files. prepare compares the signature of each program with the last release (#107), and
 #                  refuses another identity, which costs users the permissions they gave. --new-identity says that it is meant
-#   The commands get RELEASE_VERSION, RELEASE_TAG and RELEASE_OUT.
+#   The commands get RELEASE_VERSION, RELEASE_TAG and RELEASE_OUT. While test and build run, the new number is in the files and
+#   not committed. publish takes this file from the release commit, and the scripts that notarize calls from the checkout.
 #
 # Exit: 0 done; 3 refused, the line says why; 1 it could not be decided, or a command failed; 2 usage
 set -uo pipefail
@@ -222,28 +223,39 @@ next() {
   elif grep -qE '^([*-] )?feat(\([^)]*\))?: ' <<<"$log"; then kind=minor; fi
   after "$TOP" "$kind"
 }
-# numbers_at <commit>: the numbers in a commit, one line for each place, or an error
+# numbers_at <commit>: the numbers in a commit, one line for each place. Nothing, and an error, when one cannot be read.
 numbers_at() {
-  local d rc f
+  local d rc f out
   d=$(mktemp -d "${TMPDIR:-/tmp}/one-release.XXXXXX") || return 1
-  while IFS= read -r f; do mkdir -p "$d/$(dirname "$f")" && git show "$1:$f" > "$d/$f" 2>/dev/null || rm -f "$d/$f"; done <<<"$CONFIG"$'\n'"$(cut -f1 <<<"$NUMBERS" | sort -u)"
-  ( cd "$d" && py numbers ) 2>/dev/null; rc=$?
-  rm -rf "$d"; return "$rc"
+  while IFS= read -r f; do mkdir -p "$d/$(dirname "$f")" && git show "$1:$f" > "$d/$f" 2>/dev/null || rm -f "$d/$f"; done <<<".harness-release.json"$'\n'"$(cut -f1 <<<"$NUMBERS" | sort -u)"
+  out=$(cd "$d" && CONFIG=.harness-release.json && py numbers 2>/dev/null); rc=$?
+  rm -rf "$d"; [ "$rc" = 0 ] && printf '%s\n' "$out"
 }
-ours() { git for-each-ref --points-at "$HEAD" --format='%(refname)' refs/harness-release | grep -q .; }
+KEPT="$(git rev-parse --absolute-git-dir)/harness-release"
 # level: a release starts from what origin has.
 level() {
-  [ "$HEAD" != "$REMOTE" ] || return 0
-  if ours; then
-    # an earlier prepare was killed before it could put the branch back
-    clean && git reset -q --keep "$HEAD~1" && step "the commit of a prepare that was stopped is taken out of $BRANCH" || refuse "$BRANCH has the commit of a prepare that was stopped, and changes that are not committed: put those away, and run this again"
-    HEAD=$(git rev-parse HEAD); NUMBERS=$(py numbers) || fail "a version could not be read"
-    HIGH=$(printf '%s\n' "$NUMBERS" | highest); TOP=$HIGH
-    [ "$HEAD" != "$REMOTE" ] || return 0
+  local pid f c dirty before
+  pid=$(cat "$KEPT/running" 2>/dev/null)
+  if [ -n "$pid" ] && ps -o command= -p "$pid" 2>/dev/null | grep -c one-release >/dev/null; then refuse "prepare is running here (process $pid)"; fi
+  # A prepare that was killed leaves its number in the files. They are put back when they have nothing else in them.
+  dirty=$(git -c core.quotePath=false diff --name-only HEAD); c="refs/harness-release/v$HIGH"
+  if [ -n "$dirty" ] && git rev-parse -q --verify "$c" >/dev/null; then
+    while IFS= read -r f; do cut -f1 <<<"$NUMBERS" | grep -cxF -- "$f" >/dev/null && git diff --quiet "$c" -- "$f" || dirty=""; done <<<"$dirty"
+    if [ -n "$dirty" ]; then
+      step "put back the files of a prepare that was stopped: $(tr '\n' ' ' <<<"$dirty")"
+      while IFS= read -r f; do git checkout -q HEAD -- "$f" || fail "$f could not be put back"; done <<<"$dirty"
+      NUMBERS=$(py numbers) || fail "a version could not be read"
+      HIGH=$(printf '%s\n' "$NUMBERS" | highest); TOP=$HIGH
+    fi
   fi
+  [ "$HEAD" != "$REMOTE" ] || return 0
   ! git merge-base --is-ancestor "$HEAD" "$REMOTE" || refuse "origin/$BRANCH has newer commits: pull first"
-  local before; before=$(numbers_at "$(git merge-base "$HEAD" "$REMOTE")")
-  [ -z "$before" ] || [ "$before" = "$NUMBERS" ] || refuse "commits here that are not on origin change the version. Do not push that number, it has no release: set it back to $(cut -f2 <<<"$before" | sort -u | paste -sd ' ' -) first, because prepare writes the new one"
+  c=$(tagged "$HIGH")
+  if [ -n "$c" ] && git merge-base --is-ancestor "$c" HEAD 2>/dev/null && ! git merge-base --is-ancestor "$c" "$REMOTE"; then refuse "the tag v$HIGH is out, and origin/$BRANCH does not have its commit yet, but $BRANCH here does: run publish --version $HIGH, then push $BRANCH"; fi
+  # Only the places that both have: a place that is new in the configuration is not a changed number.
+  before=$(numbers_at "$(git merge-base "$HEAD" "$REMOTE")")
+  before=$(awk -F'\t' 'NR == FNR { n[$1] = $2; next } ($1 in n) && n[$1] != $2 { print $1 " to " $2 }' <(printf '%s\n' "$NUMBERS") <(printf '%s\n' "$before") | paste -sd ',' - | sed 's/,/, /g')
+  [ -z "$before" ] || refuse "commits here that are not on origin change the version. Do not push that number, it has no release. prepare writes the new one, so set it back first: $before"
   refuse "$BRANCH and origin/$BRANCH are not the same commit: push or pull first"
 }
 if [ "$cmd" = plan ]; then
@@ -256,7 +268,7 @@ if [ "$cmd" = plan ]; then
   echo "next: $N"; exit 0
 fi
 
-state() { S="$(git rev-parse --absolute-git-dir)/harness-release/v$VERSION"; OUT="$S/out"; }
+state() { S="$KEPT/v$VERSION"; OUT="$S/out"; }
 command_of() { # <key>: run a command of the configuration
   local c; c=$(conf "$1") || fail "$1 could not be read from $CONFIG, and nothing after it was done"
   [ -n "$c" ] || return 0
@@ -279,25 +291,29 @@ identity() {
     esac
   done <<<"$ASSETS"
 }
-WROTE=no
-# put_back: the branch and the files as they were before prepare. It runs at every end of prepare, also after Ctrl-C.
+WROTE=no; C=""
+# put_back: the files as they were before prepare. It runs at every end of prepare, also after Ctrl-C. The branch never moved.
 put_back() {
-  local now f
+  local f left="" in=""
   [ "$WROTE" = yes ] || return 0
-  WROTE=no; now=$(git rev-parse HEAD)
-  if [ "$now" = "$REMOTE" ]; then
-    while IFS= read -r f; do git checkout -q "$REMOTE" -- "$f"; done <<<"$PLACES"
-  elif [ "$(parent "$now")" = "$REMOTE" ] && { [ "$now" = "${MADE:-$now}" ]; }; then git reset -q --keep "$REMOTE"
-  else echo "$BRANCH has another commit that was made while prepare ran, on top of the number $VERSION. Do not push that number, it has no release: set it back to $WAS first"; return 1; fi
-  # Other files that a test left behind stay as they are.
-  while IFS= read -r f; do [ "$(git rev-parse HEAD)" = "$REMOTE" ] && git diff --quiet "$REMOTE" -- "$f" || now=""; done <<<"$PLACES"
-  [ -z "$now" ] || return 0
-  echo "The files could not be put back, so the number $VERSION is still here, and it has no release. Do not push it: set it back to $WAS first. git status: $(git status --porcelain | head -3 | tr '\n' ' ')"; return 1
+  trap '' INT TERM HUP
+  WROTE=no
+  while IFS= read -r f; do
+    # Something else was written into the file meanwhile: that is not dropped.
+    if [ -n "$C" ] && ! git diff --quiet "$C" -- "$f"; then git diff --quiet HEAD -- "$f" || left="$left$f "; continue; fi
+    git checkout -q HEAD -- "$f" 2>/dev/null; git diff --quiet HEAD -- "$f" || left="$left$f "
+    # The file is as in HEAD, and HEAD has the new number: somebody committed it while prepare ran.
+    [ -z "$C" ] || ! git diff --quiet "$C" HEAD -- "$f" || in="$in$f "
+  done <<<"$PLACES"
+  rm -f "$KEPT/running"
+  [ -z "$left" ] || echo "Could not be put back, and may still have the number $VERSION, which has no release (before: $WAS): $left"
+  [ -z "$in" ] || echo "A commit that was made while prepare ran has the number $VERSION, which has no release. Do not push it before you set it back to $WAS: $in"
+  [ -z "$left$in" ]
 }
 
 if [ "$cmd" = prepare ]; then
-  clean || refuse "there are changes that are not committed"
-  level; survey
+  level; clean || refuse "there are changes that are not committed"
+  survey
   printf '%s' "$NOTE"
   if [ -z "$VERSION" ]; then VERSION=$(next); rc=$?; [ "$rc" = 0 ] || { printf '%s\n' "$VERSION"; exit "$rc"; }; fi
   if [ -n "$(tagged "$VERSION")" ]; then
@@ -306,24 +322,26 @@ if [ "$cmd" = prepare ]; then
     refuse "origin has a tag v$VERSION already"
   fi
   version_gt "$VERSION" "$TOP" || refuse "$VERSION is not above every number in use (the highest is $TOP)"
-  PLACES=$(cut -f1 <<<"$NUMBERS" | sort -u); WAS=$(cut -f2 <<<"$NUMBERS" | sort -u | paste -sd ' ' -); MADE=""
+  PLACES=$(cut -f1 <<<"$NUMBERS" | sort -u); WAS=$(cut -f2 <<<"$NUMBERS" | sort -u | paste -sd ' ' -);
   state; rm -rf "$S"; mkdir -p "$OUT" || fail "$OUT could not be made"
+  INDEX="$S/index"; aside() { GIT_INDEX_FILE="$INDEX" git "$@"; }
   step "write $VERSION"
-  trap put_back EXIT; WROTE=yes
+  trap put_back EXIT; WROTE=yes; echo $$ > "$KEPT/running"
   py write "$VERSION" || fail "the number was not written (the reason is above)"
-  { while IFS= read -r f; do git add -- "$f" || exit 1; done <<<"$PLACES"; } && git commit -q -m "chore: release v$VERSION" || fail "the commit failed"
-  MADE=$(git rev-parse HEAD); git update-ref "refs/harness-release/v$VERSION" "$MADE" || fail "the commit could not be kept"
-  HEAD=$MADE
+  SIGN=(); [ "$(git config --bool commit.gpgSign)" != true ] || SIGN=(-S)
+  aside read-tree "$REMOTE" && { while IFS= read -r f; do aside add -- "$f" || exit 1; done <<<"$PLACES"; } && TREE=$(aside write-tree) \
+    && C=$(git commit-tree ${SIGN[@]+"${SIGN[@]}"} "$TREE" -p "$REMOTE" -m "chore: release v$VERSION") && git update-ref "refs/harness-release/v$VERSION" "$C" \
+    || fail "the release commit could not be made"
   NUMBERS=$(py numbers) || fail "a version could not be read after it was written"
   pin_is "$VERSION"
   command_of test; command_of build
-  clean || refuse "test or build changed the repository: $(git status --porcelain | head -3 | tr '\n' ' ')"
-  [ "$(git rev-parse HEAD)" = "$HEAD" ] || refuse "another commit was made while test and build ran, so what was tested is not what would be published"
+  # What was tested is, byte for byte, what the release commit has.
+  aside add -A && [ "$(aside write-tree)" = "$TREE" ] || refuse "the repository changed while test and build ran, so what was tested is not what would be published: $(aside diff --cached --name-only "$TREE" | head -3 | tr '\n' ' ')"
   identity
   sums "$OUT" > "$S/sums" || fail "build did not put every file into \$RELEASE_OUT: $(words)"
-  put_back || exit 1
-  printf '%s\n' "$HEAD" > "$S/commit" || fail "$S/commit could not be written"
-  echo "RELEASE: ready — v$VERSION is built from $(git rev-parse --short "$HEAD"), nothing has left this computer, and $BRANCH is as before"
+  put_back || fail "nothing is prepared (the reason is above)"
+  printf '%s\n' "$C" > "$S/commit" || fail "$S/commit could not be written"
+  echo "RELEASE: ready — v$VERSION is built, nothing has left this computer, and the files are as before"
   echo "publish --version $VERSION: $([ -z "$(conf notarize)" ] || printf 'runs notarize, ')pushes the tag v$VERSION, publishes $(words) on $REPO, and pushes $BRANCH"
   exit 0
 fi
@@ -343,6 +361,7 @@ else
   [ "$R" = public ] && [ -z "$(lacks)" ] || refuse "the tag v$VERSION is out, its release is not complete, and the files are not here: run publish where it was prepared, or prepare a higher number"
   C=$T; DONE=yes
 fi
+CONFIG="$KEPT/publish.json"; mkdir -p "$KEPT" && git show "$C:.harness-release.json" > "$CONFIG" 2>/dev/null && ASSETS=$(conf assets) && PLUGIN=$(conf plugin_dir) || fail "the configuration in commit $(git rev-parse --short "$C") could not be read"
 [ "$(numbers_at "$C" | cut -f2 | sort -u)" = "$VERSION" ] || refuse "commit $(git rev-parse --short "$C") does not have the number $VERSION in every place, so it is not that release"
 # WHERE: is the release commit in origin's branch (there), can it be pushed (next), does that branch name this number or a
 # higher one already (passed), or did it only move (moved)?
@@ -352,7 +371,7 @@ elif [ "$(parent "$C")" = "$REMOTE" ]; then WHERE=next
 elif [ -n "$LOWEST" ] && ! version_gt "$VERSION" "$LOWEST"; then WHERE=passed
 else WHERE=moved; fi
 # Before the tag is out nothing is lost by starting again. After that the release is finished, so that the number names something.
-[ -n "$T" ] || [ "$WHERE" = next ] || refuse "origin/$BRANCH moved after prepare: pull, and run prepare again"
+[ -n "$T" ] || [ "$WHERE" = next ] || [ "$WHERE" = there ] || refuse "origin/$BRANCH moved after prepare: pull, and run prepare again"
 if [ "$DONE" = no ]; then
 [ "$(sums "$OUT")" = "$(cat "$S/sums")" ] || refuse "the files in $OUT are not the ones that were built: $([ -z "$T" ] && printf 'run prepare --version %s again' "$VERSION" || printf 'the tag v%s is out, so prepare a higher number' "$VERSION")"
 if [ ! -f "$S/notarized" ]; then
@@ -385,6 +404,7 @@ case "$WHERE" in
     git push -q --no-follow-tags origin "$C:refs/heads/$BRANCH" || fail "v$VERSION is released, but $BRANCH could not be pushed, so users keep the last version: run publish again"
     # This checkout follows, when nothing else is in it.
     if [ "$HEAD" = "$REMOTE" ] && clean && git merge -q --ff-only "$C" 2>/dev/null; then :; else echo "note: this checkout has other changes: pull origin/$BRANCH to get v$VERSION"; fi ;;
+  there) ! version_gt "$VERSION" "${LOWEST:-$VERSION}" || refuse "v$VERSION is public, but a later commit on origin/$BRANCH set the number back to $LOWEST, so users do not get it: prepare a higher number" ;;
   passed) echo "RELEASE: ok — v$VERSION is public, and origin/$BRANCH names $LOWEST"; exit 0 ;;
   moved) refuse "v$VERSION is public, but origin/$BRANCH moved in the meantime, so users keep the last version. Bring both together: pull, git merge $(git rev-parse --short "$C"), look at the result, and push it" ;;
 esac

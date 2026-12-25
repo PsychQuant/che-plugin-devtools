@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Tests of one-release.sh (#108). Own git repositories and a gh stand-in that keeps releases in a folder; no network.
-# Without an argument the four parts run at the same time: read, prepare, plugin, publish.
+# Without an argument the five parts run at the same time: read, prepare, plugin, publish, recover.
 set -uo pipefail
-PART="${1:-}"
+PART="${1:-}"; PARTS="read prepare plugin publish recover"
 if [ -z "$PART" ]; then
   L=$(mktemp -d); trap 'rm -rf "$L"' EXIT; RC=0
-  for p in read prepare plugin publish; do bash "$0" "$p" > "$L/$p" 2>&1 & echo $! > "$L/$p.pid"; done
-  for p in read prepare plugin publish; do wait "$(cat "$L/$p.pid")" || RC=1; grep -v '^one-release: ' "$L/$p"; done
-  cat "$L/read" "$L/prepare" "$L/plugin" "$L/publish" | awk '/^one-release: [0-9]+ passed/ { p += $2; f += $4; n++ } END { print "one-release: " p + 0 " passed, " f + 0 " failed"; exit !(n == 4) }' || { echo "a part did not end"; RC=1; }
+  for p in $PARTS; do bash "$0" "$p" > "$L/$p" 2>&1 & echo $! > "$L/$p.pid"; done
+  for p in $PARTS; do wait "$(cat "$L/$p.pid")" || RC=1; grep -v '^one-release: ' "$L/$p"; done
+  (cd "$L" && cat $PARTS) | awk '/^one-release: [0-9]+ passed/ { p += $2; f += $4; n++ } END { print "one-release: " p + 0 " passed, " f + 0 " failed"; exit !(n == 5) }' || { echo "a part did not end"; RC=1; }
   exit "$RC"
 fi
 HERE=$(cd "$(dirname "$0")" && pwd); H="$HERE/one-release.sh"; T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$T"' EXIT
@@ -130,16 +130,21 @@ run prepare;                               want "the mistake is put right and pu
 run prepare;                               want "run again: the same number" 0 "RELEASE: ready — v1.2.1"
 run prepare --version 1.3.0;               want "another number after prepare" 0 "RELEASE: ready — v1.3.0"
 run plan;                                  want "plan still starts from what is released" 0 "next: 1.2.1"
-hook() { printf '#!/bin/sh\n%s\n' "$1" > "$T/hook"; install -m 755 "$T/hook" "$(W rev-parse --absolute-git-dir)/hooks/pre-commit"; }
-fresh; hook 'kill -INT $PPID; sleep 1; exit 1'; run prepare; same_as_before "stopped while the commit is made: as before"
-fresh; hook 'exit 1'; run prepare;         want "the commit is refused by a hook" 1 "the commit failed"; same_as_before "…as before"
-fresh; W update-ref refs/harness-release/v1.2.1 "$(sed -i '' 's/1\.2\.0/1.2.1/' "$T/w/src.swift"; W commit -qam 'chore: release v1.2.1'; W rev-parse HEAD)"; run prepare
-want "an earlier prepare was killed: its commit is taken out" 0 "RELEASE: ready — v1.2.1"; same_as_before "…as before"
-fresh; sed -i '' 's/1\.2\.0/1.2.1/' "$T/w/src.swift"; W commit -qam "fix: mine"; run prepare; want "a number that somebody wrote by hand: it does not say to push" 3 "Do not push that number, it has no release: set it back to 1.2.0"
+building() { sed -i '' "s#echo built#$1; echo built#" "$T/w/.harness-release.json"; W commit -qam "fix: conf"; W push -q origin main; }
+fresh; building 'git push -q origin main; git rev-parse main > ../seen'; B=$(main_of); run prepare; want "a push while the build runs" 0 "RELEASE: ready"
+is "…sends nothing, because the branch never has the number" "$(main_of) $(cat "$T/seen")" "$B $B"
+fresh; building 'kill -INT $PPID; sleep 1'; run prepare; same_as_before "stopped while the build runs: as before"
+fresh; building 'kill -9 $PPID; sleep 1'; run prepare; is "killed: the number is still in the files" "$(grep -c '1\.2\.1' "$T/w/src.swift")" 1
+run plan; want "…and the next command puts them back" 0 "put back the files of a prepare that was stopped"; same_as_before "…as before"
+fresh; building 'kill -9 $PPID; sleep 1'; run prepare; echo '// mine' >> "$T/w/src.swift"; run prepare; want "…but not when somebody worked in them" 3 "not committed"
+is "…that work stays" "$(tail -1 "$T/w/src.swift")" "// mine"
+fresh; building 'bash \\"$RUN_AGAIN\\" plan > ../second'; export RUN_AGAIN="$H"; run prepare; want "a second command while prepare runs does not disturb it" 0 "RELEASE: ready"
+grep -q "prepare is running here" "$T/second" && ok "…and is refused" || bad "…and is refused" "$(cat "$T/second")"
+fresh; building 'git checkout -q -b topic'; run prepare; same_as_before "another branch is checked out while the build runs: main never had the number"
+fresh; sed -i '' 's/1\.2\.0/1.2.1/' "$T/w/src.swift"; W commit -qam "fix: mine"; run prepare; want "a number that somebody wrote by hand: it does not say to push" 3 "set it back first: src.swift to 1.2.0"
 fresh; rm -rf "$T/x"; git clone -q "$T/o.git" "$T/x"; git -C "$T/x" commit -q --allow-empty -m "fix: other"; git -C "$T/x" push -q origin main; run prepare; want "origin is ahead" 3 "pull first"; rm -rf "$T/x"
-fresh; sed -i '' 's/echo built/git commit -q --allow-empty -m "chore: release v1.2.1"; echo built/; s/"test": "[^"]*"/"test": "true"/' "$T/w/.harness-release.json"; sed -i '' "s/-m \"chore: release v1.2.1\"/-m 'chore: release v1.2.1'/" "$T/w/.harness-release.json"; W commit -qam "fix: conf"; W push -q origin main; run prepare
-want "another commit during the build: refused" 3 "another commit was made"
-want "…and it is not dropped, and must not be pushed" 3 "Do not push that number, it has no release: set it back to 1.2.0"
+fresh; building "git commit -qam 'fix: meanwhile'"; run prepare; want "a commit while the build runs takes the number along: that is said, and nothing is prepared" 1 "Do not push it before you set it back to 1.2.0"
+is "…and it is not dropped" "$(W log -1 --format=%s)" "fix: meanwhile"
 fresh; sed -i '' 's/"test": "[^"]*"/"test": "mv .harness-release.json ..\/away"/' "$T/w/.harness-release.json"; W commit -qam "fix: conf"; W push -q origin main; run prepare
 want "the configuration cannot be read when build is due: stopped, not skipped" 1 "build could not be read"
 fresh; run prepare --version 1.2.0;        want "a number that is released: refused" 3 "tag v1.2.0 already"
@@ -152,10 +157,10 @@ fresh; W remote set-url origin "$T/elsewhere"; cp -R "$T/o.git" "$T/elsewhere"; 
 fresh; standard; sed -i '' 's/echo sum > [^;]*;/true;/' "$T/w/.harness-release.json"; W commit -qam "fix: conf"; W push -q origin main; run prepare
 want "the build does not leave every file: stopped" 1 "did not put every file"
 fresh; sed -i '' 's/echo built/echo y >> src.swift; echo built/' "$T/w/.harness-release.json"; W commit -qam "fix: conf"; W push -q origin main; run prepare
-want "the build changes the repository: refused" 3 "changed the repository"
-want "…a version file: the number is still here, and that is said" 3 "Do not push it: set it back to 1.2.0"
+want "the build changes the repository: refused" 3 "the repository changed while test and build ran"
+want "…a version file: the number is still here, and that is said" 3 "(before: 1.2.0): src.swift"
 fresh; sed -i '' 's/echo built/echo y >> plugins\/tool\/SKILL.md; echo built/' "$T/w/.harness-release.json"; W commit -qam "fix: conf"; W push -q origin main; run prepare
-case "$OUT" in *"is still here"*) bad "another file: it says that the number is still here" "$OUT" ;; *) ok "another file: nothing is said about the number, which is gone" ;; esac
+case "$OUT" in *"Could not be put back"*) bad "another file: it says that the number is still here" "$OUT" ;; *) ok "another file: nothing is said about the number, which is gone" ;; esac
 is "…and that file stays" "$(W status --porcelain) $(grep -c '1\.2\.0' "$T/w/src.swift")" " M plugins/tool/SKILL.md 1"
 
 fi
@@ -168,6 +173,12 @@ market() { mkdir -p "$T/w/.claude-plugin"; printf '{ "name": "m", "plugins": [ {
 fresh; market '';                      run check; want "the marketplace entry has no version, which plugin-update would add: refused" 3 "has no version"
 market ', "version": "1.1.0"';         run check; want "…or another one: refused" 3 "has 1.1.0"
 market ', "version": "1.2.0"';         run check; want "…or the same: ok" 0 "every number is 1.2.0"
+
+fresh; echo 'v = "1.2.0"' > "$T/w/new.txt"; python3 -I - "$T/w/.harness-release.json" <<'P'
+import json, sys
+c = json.load(open(sys.argv[1])); c["version_files"].append({"path": "new.txt", "text": "v = \"{version}\""}); json.dump(c, open(sys.argv[1], "w"))
+P
+W add -A; W commit -qm "fix: a new place"; run prepare; want "a new place in the configuration is not a changed number" 3 "push or pull first"
 
 echo "== the signature of a program (#107)"
 program() { # <old> <new>: the last release has <old>, and build makes <new>
@@ -230,11 +241,15 @@ want "a built file was changed: refused" 3 "not the ones that were built"
 fresh; run prepare; W commit -q --allow-empty -m "fix: late"; echo x >> "$T/w/src.swift"; run publish --version 1.2.1; want "work here after prepare does not matter" 0 "RELEASE: ok"
 want "…and it says to pull" 0 "pull origin/main"
 is "…the work stays here and is not pushed" "$(W log -1 --format=%s) $(tail -1 "$T/w/src.swift") $(O log -1 --format=%s main)" "fix: late x chore: release v1.2.1"
-# The tag is out and the release is not there: the number is never lost without a word about it.
+fi
+if [ "$PART" = recover ]; then
+echo "== the tag is out and the release is not there"
+somebody() { rm -rf "$T/x"; git clone -q "$T/o.git" "$T/x"; git -C "$T/x" commit -q --allow-empty -m "fix: other"; git -C "$T/x" push -q origin main; }
 half() { fresh; run prepare; echo "release create" > "$T/break"; run publish --version 1.2.1; rm "$T/break"; }
 half; somebody; B=$(main_of); run publish --version 1.2.1; want "origin moved after the tag: the release is finished first, then it says how to bring both together" 3 "v1.2.1 is public, but origin/main moved"
 is "…the release is public, and the branch of the other is untouched" "$(ls -A "$T/rel/v1.2.1" | tr '\n' ' ')$(main_of)" "ToolMCP ToolMCP.sha256 $B"
-C=$(printf '%s' "$OUT" | sed -nE 's/.*(git merge [0-9a-f]+).*/\1/p'); W pull -q --no-rebase origin main; (cd "$T/w" && eval "$C -m Merge -q"); W push -q origin main; run publish --version 1.2.1
+C=$(printf '%s' "$OUT" | sed -nE 's/.*(git merge [0-9a-f]+).*/\1/p'); W pull -q --no-rebase origin main; (cd "$T/w" && eval "$C -m Merge -q"); run prepare; want "…before the push, prepare does not say to undo it" 3 "run publish --version 1.2.1, then push main"
+W push -q origin main; run publish --version 1.2.1
 want "…and after that it is done" 0 "RELEASE: ok"; is "…origin has the number" "$(O show main:src.swift | grep -c '"1.2.1"')" 1
 half; run prepare --version 1.2.1;         want "prepare after the tag: it sends to publish" 3 "run publish --version 1.2.1"
 run plan;                                  want "plan names the release that is not finished" 0 "publish --version 1.2.1 finishes that release"
@@ -246,9 +261,14 @@ is "…and stays the latest" "$(grep 'release edit v1.2.1' "$T/calls" | grep -c 
 half; rm -rf "$T/x"; git clone -q "$T/o.git" "$T/x"; sed -i '' 's/1\.2\.0/1.2.2/' "$T/x/src.swift" "$T/x/plugins/tool/.claude-plugin/plugin.json"; git -C "$T/x" commit -qam "chore: release v1.2.2"; git -C "$T/x" push -q origin main; rm -rf "$T/x"; run publish --version 1.2.1
 want "somebody released a higher number: finished, and nothing to merge" 0 "v1.2.1 is public, and origin/main names 1.2.2"
 fresh; run prepare; run publish --version 1.2.1; is "a normal release is the latest" "$(grep 'release edit v1.2.1' "$T/calls" | grep -c -- '--latest=true')" 1
+run plan; want "after the release plan leaves the branch alone" 3 "nothing changed here since v1.2.1"
 rm -rf "$(W rev-parse --absolute-git-dir)/harness-release"; run publish --version 1.2.1; want "the built files are gone after the release: nothing is left to do" 0 "RELEASE: ok"
+sed -i '' 's/1\.2\.1/1.2.0/' "$T/w/src.swift" "$T/w/plugins/tool/.claude-plugin/plugin.json"; W commit -qam "fix: back"; W push -q origin main; run publish --version 1.2.1; want "a later commit set the number back: not ok" 3 "set the number back to 1.2.0"
+fresh; run prepare; sed -i '' 's/, "ToolMCP.sha256"\]/]/' "$T/w/.harness-release.json"; run publish --version 1.2.1; want "the configuration changed here after prepare: the one of the release counts" 0 "RELEASE: ok"
 fresh; W checkout -qb side; W commit -q --allow-empty -m x; W tag v1.5.0; W push -q origin v1.5.0; W checkout -q main; mkdir "$T/rel/v1.5.0"; : > "$T/rel/v1.5.0/ToolMCP"; : > "$T/rel/v1.5.0/ToolMCP.sha256"; run publish --version 1.5.0
 want "a tag on a commit without that number is not pushed to main" 3 "does not have the number 1.5.0"
+W checkout -q side; sed -i '' 's/1\.2\.0/1.6.0/' "$T/w/plugins/tool/.claude-plugin/plugin.json"; sed -i '' 's/1\.2\.0/none/' "$T/w/src.swift"; W commit -qam y; W tag v1.6.0; W push -q origin v1.6.0; W checkout -q main; cp -R "$T/rel/v1.5.0" "$T/rel/v1.6.0"; run publish --version 1.6.0
+want "…also when one place cannot be read" 3 "does not have the number 1.6.0"
 half; mkdir "$T/rel/v1.2.1"; : > "$T/rel/v1.2.1/.draft"; echo x > "$T/rel/v1.2.1/Stray"; run publish --version 1.2.1; want "a draft with a file that was not built: refused" 3 "were not built here: Stray"
 fresh; W remote set-url --add --push origin "$T/o.git"; W remote set-url --add --push origin "$T/mirror.git"; run prepare; want "origin pushes to a second place: refused" 3 "names o/tool"
 fresh; W config push.followTags true; W tag -a -m private secret main; run prepare; W tag -a -m private secret2 refs/harness-release/v1.2.1; run publish --version 1.2.1; is "a tag of the maintainer is not pushed along" "$(O tag | tr '\n' ' ')" "v1.2.0 v1.2.1 "
