@@ -10,6 +10,7 @@ want() { if [ "$RC" = "$2" ] && printf '%s' "$OUT" | grep -qF -- "$3"; then ok "
 
 cat > "$T/gh" <<'G'
 #!/usr/bin/env bash
+case "$3 $*" in *3.3.3*isDraft*) echo "error: a draft" >&2; exit 1 ;; esac
 case "$3" in *9.9.9) exit 1 ;; v2.5.0) echo OtherFile ;; *) echo ToolMCP ;; esac
 G
 chmod 755 "$T/gh"; export PBM_GH="$T/gh" PBM_TEST=1 PBM_TEST_ROOT="$T"; mkdir "$T/here"; cd "$T/here" || exit 1
@@ -158,6 +159,14 @@ run next --version 0.13.25 --new-pin 0.14.0; want "a plugin that had numbers of 
 run next --version 1.14.0 --new-pin 0.17.0;  want "the plugin is ahead of the binary: refused, and the number for the next release is named" 3 "1.14.1"
 run next --version 2.0.0 --new-pin 2.0.0;    want "already the same number" 3 "2.0.1"
 run next --version 1.0 --new-pin 2.0.0;      want "not x.y.z" 2 "usage"
+N() { git -C "$T/nx" -c user.name=t -c user.email=t@example.invalid "$@"; }
+git init -q -b main "$T/nx"; mkdir -p "$T/nx/p/.claude-plugin"
+both() { printf '{"name":"p","version":"%s","binary_version":"%s"}\n' "$1" "$2" > "$T/nx/p/.claude-plugin/plugin.json"; }
+both 1.4.0 1.2.0; N add -A; N commit -qm "published"; both 1.4.1 1.2.0
+run next --version 1.4.1 --new-pin 1.4.1 --plugin-dir "$T/nx/p" --base HEAD; want "the manifest has the new number, and the published plugin is below it: only the pin is behind" 0 "1.4.1"
+N commit -qam "published"; run next --version 1.4.1 --new-pin 1.4.1 --plugin-dir "$T/nx/p" --base HEAD; want "…and refused when that number is published already" 3 "1.4.2"
+both 3.3.3 3.3.3; cp -R "$T/mp/plugins/tool/bin" "$T/nx/p/bin"; N add -A; N commit -qm "both"
+run publish --plugin-dir "$T/nx/p" --base HEAD~1; want "the release is only a draft: refused" 3 "still a draft"
 
 echo "== ships"
 export MARKETPLACE_SEARCH_ROOT="$T"

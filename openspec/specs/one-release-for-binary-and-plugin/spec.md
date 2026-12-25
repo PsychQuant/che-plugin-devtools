@@ -8,7 +8,7 @@ A binary and the plugin that ships it reach users together, under one number, an
 
 ### Requirement: One program releases a binary and its plugin under one number
 
-`one-release.sh` SHALL read `.harness-release.json` at the top of a repository, which names the repository of the releases, the plugin, every place that states the version, the commands that test, build and notarize, and the files of the release. `plan` SHALL list what changed since the last release and propose a number above every number in use. `prepare` SHALL write that number in every place or in none, commit it, test and build, and SHALL send nothing away. `publish` SHALL notarize, push the tag, make the release as a draft, download its files and compare them with the built ones, publish it, and push the branch last, so that no plugin that users can get names a release that is not there. When a step of `publish` fails, running it again SHALL continue without repeating what is done. It SHALL refuse when origin moved after `prepare`, before anything is public.
+`one-release.sh` SHALL read `.harness-release.json` at the top of a repository, which names the repository of the releases, the plugin, every place that states the version, the commands that test, build and notarize, and the files of the release. `plan` SHALL list what changed since the last release and propose a number above every number in use, which includes the version of a plugin in another repository when it is on this computer; when it cannot be read there, `plan` SHALL say so. `prepare` SHALL write that number in every place or in none, commit it, test and build, compare the signature of each program with the last release, and SHALL send nothing away. When it ends before the release is ready, it SHALL take its commit back, because that commit names a release that is not there; when it cannot, and when it finds such a commit under other changes, it SHALL say how to take it out and that it must not be pushed. `publish` SHALL notarize, push the tag, make the release as a draft, download its files and compare them with the built ones, publish it, and push the branch last, so that no plugin that users can get names a release that is not there. When a step of `publish` fails, running it again SHALL continue without repeating what is done. It SHALL refuse when origin moved after `prepare`, before anything is public. When the tag is out already, it SHALL first finish the release and then ask for a merge, so that the number names something. It SHALL refuse a draft that has files it did not build.
 
 #### Scenario: A release is made
 
@@ -26,6 +26,12 @@ A binary and the plugin that ships it reach users together, under one number, an
 - **GIVEN** a plugin at 1.4.0 and a program at 1.2.0
 - **WHEN** `plan` runs
 - **THEN** the next number is 1.4.1
+
+##### Example: a test finds a mistake
+
+- **GIVEN** a repository at 1.2.0 whose test fails
+- **WHEN** `prepare` runs
+- **THEN** no release commit is left, and after the correction is pushed `prepare` makes 1.2.1
 
 ##### Example: a step of publish fails
 
@@ -54,7 +60,7 @@ code:
 ---
 ### Requirement: A repository can check its numbers
 
-`one-release.sh check` SHALL pass only when every place has the same number, the wrapper of the plugin downloads that number, and its release is public with every file. It SHALL refuse (exit 3) otherwise, and SHALL answer unknown (exit 1) when GitHub does not answer. It SHALL need no access beyond reading, so that a repository can run it in CI.
+`one-release.sh check` SHALL pass only when every place has the same number, the entry of the plugin in the marketplace of the same repository included, the wrapper of the plugin downloads that number and a file of the release from the repository that is named, and its release is public with every file. It SHALL refuse (exit 3) otherwise, and SHALL answer unknown (exit 1) when GitHub does not answer. It SHALL need no access beyond reading, so that a repository can run it in CI.
 
 #### Scenario: CI checks a commit
 

@@ -606,7 +606,7 @@ Step 2 那行 `unreleased=… why=…` 決定用哪個問句模板——三個�
 question: "Binary repo `main` 累積 <Step 2 印出的 unreleased> 個未 release 的 commits (last release: v<Step 2 印出的 binary>)。Shell 沒改、marketplace.json 已同步。怎麼處理？"
 options:
   - "abort, release binary first (default, recommended)"
-    description: "exit; cd <Step 2 印出的 binary_repo>; ./scripts/release.sh v<next>; 完成後重跑 plugin-update（Phase 0.3 Case E 會拿新 release 跟 pin 比並提議 bump——pin 在 wrapper 字面或 wrapper 讀的 manifest key）"
+    description: "exit; 到 <Step 2 印出的 binary_repo> 跑 /harness-devtools:mcp-deploy（CLI 用 cli-deploy），號碼要大過 plugin 的 version; 完成後重跑 plugin-update（Phase 0.3 Case E 會拿新 release 跟 pin 比並提議 bump——pin 在 wrapper 字面或 wrapper 讀的 manifest key）"
   - "proceed anyway (force shell sync only)"
     description: "略過 binary release 提醒，繼續走 Phase 0.5+ 同步 shell（binary 仍是舊版）— 只適合純 documentation / shell-side bug fix 的情境"
   - "abort"
@@ -660,7 +660,7 @@ pin 的**來源**（Step 2 決定行的 `pinsrc=`；多支 wrapper 時是逗號�
 
 **plugin 與它的 binary 一律同號（#108）。** Claude Code 依 plugin 自己的 version 決定要不要換掉已安裝的 plugin；只改 pin 時 version 不變，已安裝的 plugin 不會更新，使用者拿不到新的 binary。所以 pin 與 version 一起改成新 release 的號碼，沒有「只改 pin」這個選項。只改了 plugin（例如 skill）時也一樣：binary 用新號碼重新建置、發布一次，再把兩個號碼都改過去。
 
-以前兩個號碼不同的 plugin，下一次發版改成比兩邊都大的同一個號碼（例：plugin 1.14.0、binary 0.17.0 → 都是 1.15.0）。`scripts/plugin-release-check.sh next` 負責判斷：新 release 的號碼沒有大過 plugin 的 version 時，bump fence 會拒絕，並說出 binary 要用哪個號碼重新發布。
+以前兩個號碼不同的 plugin，下一次發版改成比兩邊都大的同一個號碼（例：plugin 1.14.0、binary 0.17.0 → 都是 1.15.0）。`scripts/plugin-release-check.sh next` 負責判斷：新 release 的號碼沒有大過**已發布的** plugin version 時，bump fence 會拒絕，並說出 binary 要用哪個號碼重新發布。
 
 wrapper 指向**多個 repo** 時不進 Case E（Step 2 印 `release_ahead=unknown`）、bump fence 也拒絕——latest 只來自一個 repo，卻會改每支 wrapper 的 pin。
 
@@ -743,7 +743,7 @@ if [ "$TOUCHES_VERSION" = yes ]; then echo "⚠ 這個 plugin 的 wrapper 讀 ve
 if [ "$TOUCHES_VERSION" = yes ]; then SET_VERSION=no; NEW_VERSION=$NEW_PIN
 else
     SET_VERSION=yes
-    NEW_VERSION=$(bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" next --version "${CUR_VERSION:-none}" --new-pin "$NEW_PIN" 2>&1) \
+    NEW_VERSION=$(bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/plugin-release-check.sh" next --version "${CUR_VERSION:-none}" --new-pin "$NEW_PIN" --plugin-dir "$PLUGIN_DIR" 2>&1) \
       || refuse "plugin version '${CUR_VERSION}' 不能改成 v${NEW_PIN}：$(printf '%s\n' "$NEW_VERSION" | head -1)"
 fi
 # asset 預檢（#22 verify R3）：目標 release 得真的有每支 wrapper 要抓的 asset——bump 到漏傳 asset 的 release 正是 Phase 5 要抓的失敗，本 fence 不製造它。
@@ -1372,7 +1372,7 @@ while IFS='|' read -r wdir wfile asset inst repo pin src; do
                 echo "⚠️  $REPO_BASENAME main has $UNRELEASED unreleased commits since v$BINARY_VERSION (pin source: ${BINARY_PIN_SRC})"
                 echo "   Recent unreleased commits:"
                 git -C "$BINARY_REPO_PATH" log "v$BINARY_VERSION..main" --oneline 2>/dev/null | head -5 | sed 's/^/      /'
-                echo "   → cd $BINARY_REPO_PATH && ./scripts/release.sh v<next>"
+                echo "   → release it from $BINARY_REPO_PATH with /harness-devtools:mcp-deploy (a CLI: cli-deploy), above the version of the plugin"
                 echo "     then bump the pin (${BINARY_PIN_SRC}) + re-run plugin-update"
             fi
         else

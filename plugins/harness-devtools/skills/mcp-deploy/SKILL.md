@@ -44,8 +44,8 @@ TaskCreate(name="report_completion", description="Phase 5: 輸出版本資訊、
 
 **先看 repo 根目錄有沒有 `.harness-release.json`（#108）。** 有的話，整個發版交給 `scripts/one-release.sh`，不跑下面的步驟：
 
-1. `bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/one-release.sh" plan`：列出上次發版後的改動與建議的號碼，給使用者看。要用別的號碼，下一步帶 `--version`。
-2. `… prepare`：改所有版號、commit、測試、建置。沒有東西離開這台電腦。
+1. `bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/one-release.sh" plan`：列出上次發版後的改動與建議的號碼，給使用者看。要用別的號碼，下一步帶 `--version`。它印出 `note:` 時（plugin 在別的 repo，這台電腦讀不到它的版號），先查那個 plugin 的版號：新號碼要比它大。只改了別的 repo 的 plugin 時，`plan` 會說這裡沒有改動，並印出要用的 `prepare --version`。
+2. `… prepare`：改所有版號、commit、測試、建置，再比對每個程式的簽章身分（#107）。沒有東西離開這台電腦。失敗時它會收回自己的 commit：改好、commit、push 之後再跑一次。回報簽章身分變了時**停下**，照它印的原因修好簽章；使用者明說要換身分，才帶 `--new-identity` 重跑，並把印出的步驟寫進這一版的 CHANGELOG 與 release notes。
 3. 把 `prepare` 最後一行（要推什麼、發布什麼）給使用者看，**他同意後**才跑 `… publish --version <號碼>`：公證、推 tag、發布 binary、下載回來核對，最後才推 plugin。中途失敗就照它印的原因處理，再跑一次 `publish`，做完的步驟不會重做。
 4. 照它印的 `next:` 跑 `/harness-devtools:plugin-update`。
 

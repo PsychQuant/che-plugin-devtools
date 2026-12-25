@@ -195,7 +195,11 @@ binary（MCP server 或 CLI）和帶它的 plugin 永遠同一個版號，寫版
 }
 ```
 
-`plugin_dir` 的 `version` 不必再列。`build` 把 `assets` 的檔案放進 `$RELEASE_OUT`；會把檔案送出去的動作（公證）放在 `notarize`。plugin 在另一個 repo 時不寫 `plugin_dir`，發布之後跑 `plugin-update`。
+`plugin_dir` 的 `version` 不必再列。其他寫版號的地方都要列，包括同一個 repo 的 `.claude-plugin/marketplace.json` 裡這個 plugin 的 `version`（`plugin-update` 會寫那裡；漏列時 `check` 會拒絕）。`text` 在檔案裡只能出現一次，同一個檔案有好幾個 `"version"` 時把前一行一起寫進去，例如 `"\"name\": \"my-plugin\",\n      \"version\": \"{version}\""`。
+
+`build` 把 `assets` 的檔案放進 `$RELEASE_OUT`；會把檔案送出去的動作（公證）放在 `notarize`。`prepare` 會把每個 macOS 程式的簽章身分與上一版比對（#107），變了就停下。
+
+plugin 在另一個 repo 時不寫 `plugin_dir`，發布之後跑 `plugin-update`。`plan` 會去讀這台電腦上那個 plugin 的版號；讀不到時它會說，號碼要自己確認比那個 plugin 大。
 
 CI 跑 `one-release.sh check`：號碼不一致，或那個號碼沒有公開的 release，就失敗。它只需要讀取權限，環境裡要有 `GH_TOKEN`。
 
@@ -205,7 +209,7 @@ CI 跑 `one-release.sh check`：號碼不一致，或那個號碼沒有公開的
 |------|------|
 | **只改 MCP code（修 bug、加 tool）** | `mcp-deploy` → Phase 4 Step A（固定）更新每一個帶這個 binary 的 plugin，pin 與 plugin version 都改成這次的號碼（只有第一次做成 plugin 是可選的） |
 | **只改 plugin shell（wrapper、skill、agent）** | 一樣先 `mcp-deploy`：binary 用新號碼重新發布，再更新 plugin。只升 plugin 會指向不存在的 release |
-| **同時改兩邊** | 先 `mcp-deploy` 發 release，再 `plugin-deploy` |
+| **同時改兩邊** | 先 commit plugin 的改動，再 `mcp-deploy`；它的 Phase 4 把 plugin 改成同一個號碼並推出去。`plugin-deploy` 只用在第一次上架 |
 
 ### Deploy skill 的 cross-check
 

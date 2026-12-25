@@ -3,7 +3,8 @@
 #
 #   one-release.sh check                       do all numbers agree, and does the release have its files? For CI, too
 #   one-release.sh plan                        what changed since the last release, and the next number
-#   one-release.sh prepare [--version x.y.z]   write the number everywhere, commit, test, build. Nothing leaves this computer
+#   one-release.sh prepare [--version x.y.z]   write the number everywhere, commit, test, build. Nothing leaves this computer.
+#                          [--new-identity]    When a step fails, the commit is taken back, so it cannot be pushed by mistake
 #   one-release.sh publish --version x.y.z     notarize, release the binary, look at it, and push the branch last
 #   All take --dir <repository>, by default the current folder.
 #
@@ -17,7 +18,8 @@
 #                  has to be in the file exactly once
 #   test, build    shell commands, run at the top of the repository. build puts the files of the release into $RELEASE_OUT
 #   notarize       optional. The first command that sends anything away, so it runs in publish. It may change $RELEASE_OUT
-#   assets         the names of those files
+#   assets         the names of those files. prepare compares the signature of each program with the last release (#107), and
+#                  refuses another identity, which costs users the permissions they gave. --new-identity says that it is meant
 #   The commands get RELEASE_VERSION, RELEASE_TAG and RELEASE_OUT.
 #
 # Exit: 0 done; 3 refused, the line says why; 1 it could not be decided, or a command failed; 2 usage
@@ -26,14 +28,15 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/plugin-binary-meta.sh" || { echo "one-release: plugin-binary-meta.sh could not be loaded" >&2; exit 1; }
 . "$HERE/resolve-marketplace.sh" || { echo "one-release: resolve-marketplace.sh could not be loaded" >&2; exit 1; }
 set +e
-usage() { echo "one-release: $1" >&2; echo "usage: one-release.sh check | plan | prepare [--version X.Y.Z] | publish --version X.Y.Z   [--dir REPOSITORY]" >&2; exit 2; }
+usage() { echo "one-release: $1" >&2; echo "usage: one-release.sh check | plan | prepare [--version X.Y.Z] [--new-identity] | publish --version X.Y.Z   [--dir REPOSITORY]" >&2; exit 2; }
 refuse() { echo "RELEASE: refused — $1"; exit 3; }
 fail() { echo "RELEASE: unknown — $1"; exit 1; }
 step() { echo "== $1"; }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
-DIR=.; VERSION=""
+DIR=.; VERSION=""; NEW_IDENTITY=no
 while [ $# -gt 0 ]; do
+  if [ "$1" = --new-identity ] && [ "$cmd" = prepare ]; then NEW_IDENTITY=yes; shift; continue; fi
   [ $# -ge 2 ] && [ -n "$2" ] || usage "$1 needs a value"
   case "$1" in --dir) DIR=$2 ;; --version) VERSION=${2#v} ;; *) usage "unknown option $1" ;; esac
   shift 2
@@ -108,14 +111,30 @@ NUMBERS=$(py numbers) || fail "a version could not be read (the reason is above)
 highest() { cut -f2 | sort -t. -k1,1n -k2,2n -k3,3n | tail -1; }
 HIGH=$(printf '%s\n' "$NUMBERS" | highest)
 same() { [ "$(printf '%s\n' "$NUMBERS" | cut -f2 | sort -u | grep -c .)" = 1 ]; }
-# The number that the wrapper asks for, when the plugin is here: it has to be the number of the plugin.
+has() { grep -qxF -- "$2" <<<"$1"; }   # a here-string: with pipefail, `printf | grep -q` can say "no" about a long text
+lower() { tr '[:upper:]' '[:lower:]'; }
+# What the wrapper downloads, when the plugin is here: the number of the plugin, from this repository, and a file of the release.
 pin_is() {
-  local p rc m
+  local p rc m src asset repo pin
   [ -n "$PLUGIN" ] || return 0
   m=$(plugin_manifest_path "$PLUGIN") || fail "$PLUGIN has no plugin manifest"
   p=$(plugin_binary_pin "$PLUGIN" "$m"); rc=$?; p=${p%%|*}
   [ "$rc" = 0 ] || fail "the version that the wrapper of $PLUGIN downloads could not be read"
   [ "$p" = "$1" ] || refuse "the wrapper of $PLUGIN downloads $p and the plugin is $1: name the place that has $p in \"version_files\""
+  while IFS='|' read -r _ src asset _ repo pin _; do
+    [ -n "$pin" ] || continue
+    [ -z "$repo" ] || [ "$(lower <<<"$repo")" = "$(lower <<<"$REPO")" ] || refuse "$src of $PLUGIN downloads from $repo, and the releases are made on $REPO"
+    [ -z "$asset" ] || has "$ASSETS" "$asset" || refuse "$src of $PLUGIN downloads $asset, which is not in \"assets\""
+  done <<<"$(plugin_binary_wrappers "$PLUGIN" "$m")"
+  # plugin-update writes the version of the plugin into its marketplace entry, so that place has to be known here.
+  p=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$m" 2>/dev/null) || fail "the plugin in $PLUGIN has no name"
+  [ -f .claude-plugin/marketplace.json ] || return 0
+  m=$(marketplace_entry_version . "$p"); rc=$?
+  case "$rc" in
+    0) [ "$m" = "$1" ] || refuse "the entry of $p in .claude-plugin/marketplace.json has ${m:-no version}, and the plugin is $1: write \"version\" there and name the place in \"version_files\"" ;;
+    1) ;;
+    *) fail ".claude-plugin/marketplace.json could not be read" ;;
+  esac
 }
 # release <tag>: sets R to none, draft or public, and R_FILES to its files. "Not found" is an answer; an error is not.
 release() {
@@ -125,7 +144,7 @@ release() {
   R=$(printf '%s\n' "$out" | sed -n 1p); [ -n "$R" ] || R=none
   R_FILES=$(printf '%s\n' "$out" | sed 1d)
 }
-lacks() { printf '%s\n' "$ASSETS" | while IFS= read -r a; do printf '%s\n' "$R_FILES" | grep -qxF -- "$a" || printf '%s ' "$a"; done; }
+lacks() { printf '%s\n' "$ASSETS" | while IFS= read -r a; do has "$R_FILES" "$a" || printf '%s ' "$a"; done; }
 words() { printf '%s\n' "$ASSETS" | paste -sd ' ' -; }
 
 if [ "$cmd" = check ]; then
@@ -140,72 +159,144 @@ fi
 BRANCH=$(git ls-remote --symref origin HEAD 2>/dev/null | awk '/^ref:/ { sub("refs/heads/", "", $2); print $2 }')
 [ -n "$BRANCH" ] || fail "the default branch of origin could not be read"
 # What is pushed goes to the repository that has the releases, and nowhere else.
-lower() { tr '[:upper:]' '[:lower:]'; }
-URL=$(git remote get-url --push origin | sed -E 's#\.git$##; s#^(https?://([^/@]*@)?|ssh://([^/@]*@)?|[^/@:]+@)github\.com[:/]+##')
-[ "$(printf '%s' "$URL" | lower)" = "$(printf '%s' "$REPO" | lower)" ] || { _pbm_test_on && [ "${ONE_RELEASE_ORIGIN:-}" = "$URL" ]; } \
-  || refuse "origin is $URL and $CONFIG names $REPO"
+while IFS= read -r u; do
+  URL=$(sed -E 's#\.git$##; s#^(https?://([^/@]*@)?|ssh://([^/@]*@)?|[^/@:]+@)github\.com[:/]+##' <<<"$u")
+  [ "$(lower <<<"$URL")" = "$(lower <<<"$REPO")" ] || { _pbm_test_on && [ "${ONE_RELEASE_ORIGIN:-}" = "$URL" ]; } \
+    || refuse "origin is $URL and $CONFIG names $REPO"
+done <<<"$(git remote get-url --push --all origin)"
 [ "$(git branch --show-current)" = "$BRANCH" ] || refuse "releases are made on $BRANCH, and this is $(git branch --show-current)"
 git fetch -q origin "$BRANCH" || fail "origin could not be fetched"
 REMOTE=$(git rev-parse FETCH_HEAD); HEAD=$(git rev-parse HEAD)
 parent() { git rev-parse -q --verify 'HEAD~1^{commit}' 2>/dev/null; }
 clean() { [ -z "$(git status --porcelain)" ]; }
 TAGS=$(git ls-remote --tags origin 'v*') || fail "the tags of origin could not be read"
-LAST=$(printf '%s\n' "$TAGS" | sed -nE 's#^[0-9a-f]+[[:space:]]+refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$#v	\1#p' | highest)
-tagged() { printf '%s\n' "$TAGS" | awk -v t="refs/tags/v$1" '$2 == t || $2 == t "^{}" { c = $1 } END { if (c) print c }'; }
+tagged() { awk -v t="refs/tags/v$1" '$2 == t || $2 == t "^{}" { c = $1 } END { if (c) print c }' <<<"$TAGS"; }
+VERSIONS=$(sed -nE 's#^[0-9a-f]+[[:space:]]+refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$#\1#p' <<<"$TAGS" | sort -t. -k1,1nr -k2,2nr -k3,3nr)
+LAST=$(sed -n 1p <<<"$VERSIONS")
+SINCE=""; NOTE=""; TOP=$HIGH
+# SINCE: the last release that origin has in its branch. A tag that is not there belongs to a release that was not finished.
+# TOP: the highest number in use. A plugin in another repository counts too, when it is on this computer.
+survey() {
+  local v rows rc p mp d m
+  for v in $VERSIONS; do
+    git fetch -q origin "refs/tags/v$v" || fail "tag v$v could not be fetched"
+    if git merge-base --is-ancestor "$(tagged "$v")" "$REMOTE" 2>/dev/null; then SINCE=$v; break; fi
+  done
+  [ -z "$LAST" ] || ! version_gt "$LAST" "$TOP" || TOP=$LAST
+  [ -z "$PLUGIN" ] || return 0
+  rows=$(bash "$HERE/plugin-release-check.sh" ships --repo "$REPO" 2>/dev/null); rc=$?
+  [ -n "$rows" ] || rc=1
+  while IFS=$'\t' read -r p mp d; do
+    [ -n "$d" ] || continue
+    m=$(plugin_manifest_path "$d") && v=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$m" 2>/dev/null) || v=""
+    version_gt "$v" 0.0.0; [ $? != 2 ] || { rc=1; continue; }
+    NOTE="${NOTE}now: plugin $p of $mp has $v"$'\n'
+    ! version_gt "$v" "$TOP" || TOP=$v
+  done <<<"$rows"
+  [ "$rc" = 0 ] || NOTE="${NOTE}note: $CONFIG names no plugin, and not every plugin that ships the binary could be read on this computer. The number has to be above the version of each: look, and give another one with --version when it is not"$'\n'
+}
+after() { awk -F. -v k="$2" '{ if (k == "major") print $1 + 1 ".0.0"; else if (k == "minor") print $1 "." $2 + 1 ".0"; else print $1 "." $2 "." $3 + 1 }' <<<"$1"; }
 
 # The number after the highest one in use: a breaking change is a major step (minor before 1.0.0), feat: a minor one, else a patch.
+# The message of a squashed pull request has the original ones as a list.
 next() {
-  local top=$HIGH kind=patch log range=$REMOTE
-  if [ -n "$LAST" ]; then
-    version_gt "$LAST" "$top" && top=$LAST
-    git fetch -q origin "refs/tags/v$LAST" || fail "tag v$LAST could not be fetched"
-    range="FETCH_HEAD..$REMOTE"
-    [ "$(git rev-list --count "$range")" != 0 ] || refuse "nothing changed since v$LAST"
+  local kind=patch log range=$REMOTE
+  if [ -n "$SINCE" ]; then
+    range="$(tagged "$SINCE")..$REMOTE"
+    [ "$(git rev-list --count "$range")" != 0 ] || refuse "nothing changed here since v$SINCE$([ -n "$PLUGIN" ] || printf '. When only a plugin in another repository changed, its binary is released again: prepare --version %s' "$(after "$TOP" patch)")"
   fi
   log=$(git log --format='%s%n%b' "$range")
-  if printf '%s\n' "$log" | grep -qE '^[a-z]+(\([^)]*\))?!: |^BREAKING CHANGE: '; then case "$top" in 0.*) kind=minor ;; *) kind=major ;; esac
-  elif printf '%s\n' "$log" | grep -qE '^feat(\([^)]*\))?: '; then kind=minor; fi
-  printf '%s\n' "$top" | awk -F. -v k="$kind" '{ if (k == "major") print $1 + 1 ".0.0"; else if (k == "minor") print $1 "." $2 + 1 ".0"; else print $1 "." $2 "." $3 + 1 }'
+  if grep -qE '^([*-] )?[a-z]+(\([^)]*\))?!: |^([*-] )?BREAKING[ -]CHANGE: ' <<<"$log"; then case "$TOP" in 0.*) kind=minor ;; *) kind=major ;; esac
+  elif grep -qE '^([*-] )?feat(\([^)]*\))?: ' <<<"$log"; then kind=minor; fi
+  after "$TOP" "$kind"
 }
+subject() { git log -1 --format=%s "$@"; }
+mine() { [ "$(parent)" = "$REMOTE" ] && [ "$(subject)" = "chore: release v$1" ] && same && [ "$HIGH" = "$1" ]; }
+# A release commit here that origin does not have must not be pushed: its plugin would name a binary that is not there.
+stuck() { git log --format='%H %s' "$REMOTE..$HEAD" | sed -nE 's/^([0-9a-f]+) chore: release v[0-9.]+$/\1/p' | tail -1; }
+undo() { printf 'take that commit back with: git rebase --onto %.12s~1 %.12s' "$1" "$1"; }
 if [ "$cmd" = plan ]; then
-  N=$(next); rc=$?; [ "$rc" = 0 ] || { printf '%s\n' "$N"; exit "$rc"; }
+  survey
+  if mine "$HIGH" && [ -z "$(tagged "$HIGH")" ]; then N="$HIGH (it has its commit already: run prepare, then publish)"
+  else N=$(next); rc=$?; [ "$rc" = 0 ] || { printf '%s\n' "$N"; exit "$rc"; }; fi
   echo "last release: ${LAST:-none}"; printf '%s\n' "$NUMBERS" | awk -F'\t' '{ print "now: " $1 " has " $2 }'
-  if [ -n "$LAST" ]; then git fetch -q origin "refs/tags/v$LAST" && git log --format='change: %h %s' "FETCH_HEAD..$REMOTE"; fi
+  printf '%s' "$NOTE"
+  [ -z "$SINCE" ] || git log --format='change: %h %s' "$(tagged "$SINCE")..$REMOTE"
   echo "next: $N"; exit 0
 fi
 
 state() { S="$(git rev-parse --absolute-git-dir)/harness-release/v$VERSION"; OUT="$S/out"; }
 command_of() { # <key>: run a command of the configuration
-  local c; c=$(conf "$1"); [ -n "$c" ] || return 0
+  local c; c=$(conf "$1") || fail "$1 could not be read from $CONFIG, and nothing after it was done"
+  [ -n "$c" ] || return 0
   step "$1: $c"
   RELEASE_VERSION=$VERSION RELEASE_TAG="v$VERSION" RELEASE_OUT="$OUT" bash -c "$c" || fail "$1 failed, and nothing after it was done"
 }
 sums() { ( cd "$1" && printf '%s\n' "$ASSETS" | { while IFS= read -r a; do [ -f "$a" ] && shasum -a 256 -- "$a" || exit 1; done; } ) 2>/dev/null; }
 
+# The last release and the new file need the same signature: macOS keeps the permissions of a user with it (#107).
+identity() {
+  local a out rc
+  while IFS= read -r a; do
+    case "$(file -b "$OUT/$a" 2>/dev/null)" in Mach-O*) ;; *) continue ;; esac
+    out=$(SI_GH="$GH" bash "$HERE/signing-identity.sh" released --repo "$REPO" --asset "$a" --new "$OUT/$a" 2>&1); rc=$?
+    step "$a: $out"
+    case "$rc" in
+      0|4) ;;
+      3) [ "$NEW_IDENTITY" = yes ] || refuse "users would lose the permissions they gave $a (the reason is above). Put the signing right, or run prepare --new-identity when it is meant" ;;
+      *) case "$NEW_IDENTITY$out" in yes*"has no file named $a"*) ;; *) fail "the signature of $a could not be compared with the last release (the reason is above). When the file is new in this release, run prepare --new-identity" ;; esac ;;
+    esac
+  done <<<"$ASSETS"
+}
+MADE=""
+take_back() { # when prepare ends before "ready"
+  [ -n "$MADE" ] || return 0
+  if [ "$(git rev-parse HEAD)" = "$MADE" ] && git reset -q --keep "$REMOTE" 2>/dev/null; then echo "The release commit was taken back. Put the reason right, commit and push that, and run prepare again"
+  else echo "The release commit is still here. Do not push it: $(undo "$MADE")"; fi
+}
+
 if [ "$cmd" = prepare ]; then
   clean || refuse "there are changes that are not committed"
-  mine() { [ "$(parent)" = "$REMOTE" ] && [ "$(git log -1 --format=%s)" = "chore: release v$1" ] && same && [ "$HIGH" = "$1" ]; }
-  # Run again after a failed test or build: the commit is there already.
+  survey
+  X=$(stuck)
+  # Run again after prepare: the commit is there already.
   if [ -z "$VERSION" ]; then
     if mine "$HIGH"; then VERSION=$HIGH
-    else VERSION=$(next); rc=$?; [ "$rc" = 0 ] || { printf '%s\n' "$VERSION"; exit "$rc"; }; fi
+    elif [ -z "$X" ]; then VERSION=$(next); rc=$?; [ "$rc" = 0 ] || { printf '%s\n' "$VERSION"; exit "$rc"; }; fi
   fi
-  [ -z "$(tagged "$VERSION")" ] || refuse "origin has a tag v$VERSION already"
+  if [ -n "$X" ] && ! { [ -n "$VERSION" ] && mine "$VERSION"; }; then refuse "\"$(subject "$X")\" was never published. Do not push it: $(undo "$X") — then push the other changes, and run prepare again"; fi
+  if [ -n "$(tagged "$VERSION")" ]; then
+    release "v$VERSION"
+    [ "$R" = public ] || refuse "origin has a tag v$VERSION already, and its release is not public: run publish --version $VERSION. When that is not possible, $([ -z "$X" ] || printf '%s, and ' "$(undo "$X")")prepare a higher number"
+    refuse "origin has a tag v$VERSION already"
+  fi
+  PLACES=$(cut -f1 <<<"$NUMBERS" | sort -u)
   if [ "$HEAD" = "$REMOTE" ]; then
-    version_gt "$VERSION" "$HIGH" || refuse "$VERSION is not above every number in use (the highest is $HIGH)"
-    [ -z "$LAST" ] || version_gt "$VERSION" "$LAST" || refuse "$VERSION is not above the last release, v$LAST"
+    version_gt "$VERSION" "$TOP" || refuse "$VERSION is not above every number in use (the highest is $TOP)"
+    printf '%s' "$NOTE"
     step "write $VERSION"
-    py write "$VERSION" || fail "nothing was written (the reason is above)"
-    printf '%s\n' "$NUMBERS" | cut -f1 | sort -u | while IFS= read -r f; do git add -- "$f" || exit 1; done && git commit -q -m "chore: release v$VERSION" || fail "the commit failed; the new number is in the files"
-  elif mine "$VERSION"; then step "the commit for v$VERSION is there already"
+    put_back() { while IFS= read -r f; do git checkout -q HEAD -- "$f"; done <<<"$PLACES"; }   # they had no changes before
+    py write "$VERSION" || { put_back; fail "the number was not written (the reason is above)"; }
+    { while IFS= read -r f; do git add -- "$f" || exit 1; done <<<"$PLACES"; } && git commit -q -m "chore: release v$VERSION" \
+      || { put_back; fail "the commit failed, and the files are as they were"; }
+    MADE=$(git rev-parse HEAD)
+  elif [ -n "$X" ]; then
+    step "the commit for v$VERSION is there already"
+    # It is taken back after a failure only when nothing else is in it.
+    [ "$(git diff --name-only "$REMOTE" HEAD | sort -u)" != "$PLACES" ] || MADE=$HEAD
   else refuse "$BRANCH and origin/$BRANCH are not the same commit: push or pull first"; fi
+  trap take_back EXIT
+  HEAD=$(git rev-parse HEAD)
   NUMBERS=$(py numbers) || fail "a version could not be read after it was written"
   pin_is "$VERSION"
   state; rm -rf "$S"; mkdir -p "$OUT" || fail "$OUT could not be made"
   command_of test; command_of build
-  clean && [ "$(git log -1 --format=%s)" = "chore: release v$VERSION" ] || refuse "test or build changed the repository: $(git status --porcelain | head -3 | tr '\n' ' ')"
+  clean || refuse "test or build changed the repository: $(git status --porcelain | head -3 | tr '\n' ' ')"
+  [ "$(git rev-parse HEAD)" = "$HEAD" ] || refuse "another commit was made while test and build ran, so what was tested is not what would be published"
+  identity
   sums "$OUT" > "$S/sums" || fail "build did not put every file into \$RELEASE_OUT: $(words)"
-  git rev-parse HEAD > "$S/commit"
+  printf '%s\n' "$HEAD" > "$S/commit" || fail "$S/commit could not be written"
+  MADE=""
   echo "RELEASE: ready — v$VERSION is built from $(git rev-parse --short HEAD), and nothing has left this computer"
   echo "publish --version $VERSION: $([ -z "$(conf notarize)" ] || printf 'runs notarize, ')pushes the tag v$VERSION, publishes $(words) on $REPO, and pushes $BRANCH"
   exit 0
@@ -213,30 +304,46 @@ fi
 
 [ -n "$VERSION" ] || usage "publish needs --version, as prepare printed it"
 state
-[ -f "$S/commit" ] && [ -f "$S/sums" ] || refuse "v$VERSION is not prepared here: run prepare --version $VERSION first"
-[ "$HEAD" = "$(cat "$S/commit")" ] && clean || refuse "the repository changed after prepare: run prepare --version $VERSION again"
-T=$(tagged "$VERSION")
-if [ "$REMOTE" != "$HEAD" ] && [ "$(parent)" != "$REMOTE" ]; then
-  [ -z "$T" ] || refuse "origin/$BRANCH moved, and the tag v$VERSION is out already: merge origin/$BRANCH, look at the result, and push it by hand"
-  refuse "origin/$BRANCH moved after prepare, so $BRANCH could not be pushed at the end. Take the release commit back (git reset --keep origin/$BRANCH) and run prepare again"
+T=$(tagged "$VERSION"); X=$(stuck)
+# Once the tag is out, this number cannot be prepared again.
+again() {
+  if [ -z "$T" ]; then printf 'run prepare --version %s again' "$VERSION"
+  else printf 'the tag v%s is out, so that number cannot be prepared again: %sprepare a higher number' "$VERSION" "$([ -z "$X" ] || printf '%s, and ' "$(undo "$X")")"; fi
+}
+[ -f "$S/commit" ] && [ -f "$S/sums" ] || refuse "v$VERSION is not prepared here: $(again)"
+C=$(cat "$S/commit")
+clean || refuse "there are changes that are not committed: put them away, and run publish again"
+if [ "$HEAD" != "$C" ]; then
+  [ -z "$T" ] || refuse "the repository changed after prepare, and the tag v$VERSION is out: bring $BRANCH back to commit $(printf '%.12s' "$C"), and run publish again"
+  refuse "the repository changed after prepare: $([ -z "$X" ] || printf '%s, push the other changes, and ' "$(undo "$X")")run prepare again"
 fi
 [ -z "$T" ] || [ "$T" = "$HEAD" ] || refuse "the tag v$VERSION on origin is another commit"
-[ "$(sums "$OUT")" = "$(cat "$S/sums")" ] || refuse "the files in $OUT are not the ones that were built: run prepare --version $VERSION again"
+# WHERE: is the release commit in origin's branch (there), can it be pushed (next), or did origin move (moved)?
+if git merge-base --is-ancestor "$HEAD" "$REMOTE"; then WHERE=there
+elif [ "$(parent)" = "$REMOTE" ]; then WHERE=next
+else
+  WHERE=moved
+  # Before the tag is out nothing is lost by starting again. After that the release is finished, so that the number names something.
+  [ -n "$T" ] || refuse "origin/$BRANCH moved after prepare, so $BRANCH could not be pushed at the end: $(undo "$HEAD"), pull, and run prepare again"
+fi
+[ "$(sums "$OUT")" = "$(cat "$S/sums")" ] || refuse "the files in $OUT are not the ones that were built: $(again)"
 if [ ! -f "$S/notarized" ]; then
   command_of notarize
   sums "$OUT" > "$S/sums" || fail "a file is missing after notarize"
   : > "$S/notarized"
 fi
 step "tag v$VERSION"
-[ -n "$T" ] || git push -q origin "$HEAD:refs/tags/v$VERSION" || fail "the tag could not be pushed, and nothing is published"
+[ -n "$T" ] || git push -q --no-follow-tags origin "$HEAD:refs/tags/v$VERSION" || fail "the tag could not be pushed, and nothing is published"
 step "release v$VERSION"
 release "v$VERSION"
-FILES=(); while IFS= read -r a; do FILES+=("$OUT/$a"); done <<A
-$ASSETS
-A
+FILES=(); while IFS= read -r a; do FILES+=("$OUT/$a"); done <<<"$ASSETS"
 if [ "$R" = none ]; then
   "$GH" release create "v$VERSION" "${FILES[@]}" --repo "$REPO" --verify-tag --draft --title "v$VERSION" --generate-notes >/dev/null || fail "the draft could not be made: run publish again"
-elif [ "$R" = draft ]; then "$GH" release upload "v$VERSION" "${FILES[@]}" --repo "$REPO" --clobber >/dev/null || fail "the files could not be uploaded to the draft: run publish again"; fi
+elif [ "$R" = draft ]; then
+  MORE=$(while IFS= read -r a; do [ -z "$a" ] || has "$ASSETS" "$a" || printf '%s ' "$a"; done <<<"$R_FILES")
+  [ -z "$MORE" ] || refuse "the draft v$VERSION on $REPO has files that were not built here: ${MORE}— remove them from the draft, and run publish again"
+  "$GH" release upload "v$VERSION" "${FILES[@]}" --repo "$REPO" --clobber >/dev/null || fail "the files could not be uploaded to the draft: run publish again"
+fi
 # Download what users would get, before it is public, and compare it with what was built.
 rm -rf "$S/back"; mkdir "$S/back" && "$GH" release download "v$VERSION" --repo "$REPO" --dir "$S/back" >/dev/null || fail "the release could not be downloaded: run publish again"
 [ "$(sums "$S/back")" = "$(cat "$S/sums")" ] || refuse "the files of release v$VERSION are not the ones that were built"
@@ -244,7 +351,10 @@ if [ "$R" != public ]; then "$GH" release edit "v$VERSION" --repo "$REPO" --draf
 release "v$VERSION"
 [ "$R" = public ] && [ -z "$(lacks)" ] || fail "release v$VERSION is not public with all its files, so $BRANCH was not pushed: run publish again"
 step "push $BRANCH"
-[ "$REMOTE" = "$HEAD" ] || git push -q origin "$HEAD:refs/heads/$BRANCH" || fail "v$VERSION is released, but $BRANCH could not be pushed, so users keep the last version: run publish again"
+case "$WHERE" in
+  next) git push -q --no-follow-tags origin "$HEAD:refs/heads/$BRANCH" || fail "v$VERSION is released, but $BRANCH could not be pushed, so users keep the last version: run publish again" ;;
+  moved) refuse "v$VERSION is public, but origin/$BRANCH moved in the meantime, so $BRANCH was not pushed and users keep the last version: merge origin/$BRANCH, look at the result, and push it" ;;
+esac
 echo "RELEASE: ok — v$VERSION is public, and $BRANCH names it"
 if [ -n "$PLUGIN" ]; then echo "next: /harness-devtools:plugin-update for the plugin in $PLUGIN"
 else echo "next: /harness-devtools:plugin-update for every plugin that 'plugin-release-check.sh ships --repo $REPO' names"; fi

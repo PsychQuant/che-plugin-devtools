@@ -6,7 +6,7 @@
 # the plugin changes, the binary is released again under the new number, so there is never a number that names nothing.
 #
 #   plugin-release-check.sh publish --plugin-dir <dir> [--base <ref>] [--repo <owner/repo>] [--release-checked]
-#   plugin-release-check.sh next    --version <x.y.z> --new-pin <x.y.z>
+#   plugin-release-check.sh next    --version <x.y.z> --new-pin <x.y.z> [--plugin-dir <dir> [--base <ref>]]
 #   plugin-release-check.sh ships   --repo <owner/repo>
 #
 # publish compares HEAD, the commit that a push sends, with what is published (<base>, by default the branch's upstream),
@@ -18,7 +18,9 @@
 #               files is missing. A wrapper that would fall back to the last release does not make up for a missing one
 #   1  unknown  it could not be decided. Not a pass. When only the repository of a wrapper is missing, --repo gives it
 #   2  usage
-# next prints the plugin version that goes with a new pin, which is the pin itself.
+# next prints the plugin version that goes with a new pin, which is the pin itself. --version is the one in the manifest now.
+#   The manifest may have the new number already, when only its pin is behind. With --plugin-dir that is accepted as long as
+#   the published plugin (<base>, by default the branch's upstream) is below it.
 #   3  the plugin already has that number or a higher one: the line on stderr names the number the binary has to be released as
 # ships prints `<plugin><TAB><marketplace><TAB><dir>` for every plugin on this computer whose wrapper downloads from the
 #   repository, once for each marketplace, however many checkouts of it there are. A plugin whose download site cannot be
@@ -33,7 +35,7 @@ set +e
 export GIT_OPTIONAL_LOCKS=0   # git status must not write the index of the user
 TMP=""; trap '[ -z "$TMP" ] || rm -rf "$TMP"' EXIT
 
-usage() { printf 'plugin-release-check: %s\nusage: plugin-release-check.sh publish --plugin-dir D [--base REF] [--repo O/R] [--release-checked] | next --version V --new-pin N | ships --repo O/R\n' "$1" >&2; exit 2; }
+usage() { printf 'plugin-release-check: %s\nusage: plugin-release-check.sh publish --plugin-dir D [--base REF] [--repo O/R] [--release-checked] | next --version V --new-pin N [--plugin-dir D] | ships --repo O/R\n' "$1" >&2; exit 2; }
 say() { printf 'PUBLISH: %s — %s\n' "$1" "$2"; }
 unknown() { say unknown "$1"; exit 1; }
 refused() { say refused "$1"; exit 3; }
@@ -45,7 +47,12 @@ patch_after() { printf '%s\n' "$1" | awk -F. '{ print $1 "." $2 "." $3 + 1 }'; }
 SAME="A plugin and its binary always have the same version, also when only the plugin changed: publish the binary under the new number, then set both to it"
 
 # downloads_elsewhere <dir>: a file outside bin/ and hooks/ downloads a release. The helper does not read pins there.
-downloads_elsewhere() { grep -rIlE --exclude='*.md' --exclude-dir=.git --exclude-dir=tests "$_PBM_RELEASE_RE" "$1" 2>/dev/null | grep -qvE "^$(printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g')/(bin|hooks)/[^/]*\$"; }
+downloads_elsewhere() {
+  local here f
+  here=$(printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g')
+  f=$(grep -rIlE --exclude='*.md' --exclude-dir=.git --exclude-dir=tests "$_PBM_RELEASE_RE" "$1" 2>/dev/null | grep -vE "^$here/(bin|hooks)/[^/]*\$")
+  [ -n "$f" ]
+}
 # state <dir>: the pin a plugin folder holds. Sets PIN_KIND (none, read, unread), PIN, MANIFEST and VER.
 state() {
   local rc
@@ -165,11 +172,11 @@ publish() {
     [ -n "$repo" ] || repo=$REPO
     if [ -z "$repo" ]; then open="${open:+$open, }$src"; continue; fi
     if ! names=$(release_assets "$repo" "$pin"); then
-      refused "the pin names v$pin, and that release of $repo could not be read: publish the binary first (or sign in to gh and try again). $SAME"
+      refused "the pin names v$pin, and that release of $repo could not be read, or it is still a draft: publish the binary first (or sign in to gh and try again). $SAME"
     fi
     checked=$((checked + 1))
     if [ -z "$asset" ]; then echo "note: $src does not declare the name of its file; only the release v$pin of $repo was checked"; continue; fi
-    printf '%s\n' "$names" | grep -qxF -- "$asset" || refused "release v$pin of $repo has no file named $asset: upload it first"
+    grep -qxF -- "$asset" <<<"$names" || refused "release v$pin of $repo has no file named $asset: upload it first"
   done <<EOF
 $rows
 EOF
@@ -277,6 +284,11 @@ publish) [ -n "$DIR" ] || usage "publish needs --plugin-dir"; publish ;;
 next)
   xyz "$VERSION" && xyz "$NEW" || usage "next needs --version and --new-pin as x.y.z"
   if version_gt "$NEW" "$VERSION"; then printf '%s\n' "$NEW"; exit 0; fi
+  if [ "$NEW" = "$VERSION" ] && [ -n "$DIR" ]; then
+    [ -n "$BASE" ] || BASE='@{u}'
+    PUB=$(cd "$DIR" 2>/dev/null && m=$(plugin_manifest_path .) && git show "$BASE:./${m#./}" 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["version"])' 2>/dev/null)
+    if version_gt "$NEW" "$PUB"; then printf '%s\n' "$NEW"; exit 0; fi
+  fi
   echo "plugin-release-check: the plugin is $VERSION and the binary $NEW is not above it: publish the binary as $(patch_after "$VERSION") or higher, then set both to that number" >&2
   exit 3 ;;
 ships)

@@ -36,7 +36,7 @@ TaskCreate(name="mcp_binary_check", description="Step 2.5: 若是 MCP plugin，�
 TaskCreate(name="readme_freshness_gate", description="Step 2.6: README 是否跟上 plugin.json 版本 / 新工具；minor/major bump stale → BLOCK")
 TaskCreate(name="present_checklist", description="Step 3: 顯示結果，讓使用者決定繼續或修問題")
 TaskCreate(name="fix_issues", description="Step 4: 若使用者選修問題，處理 README/LICENSE/hooks 等")
-TaskCreate(name="version_bump", description="Step 5: patch/minor/major bump plugin.json + marketplace.json + plugin 目錄下套件自己的版本檔（封閉列舉見 Step 5）")
+TaskCreate(name="version_bump", description="Step 5: 帶 binary 的 plugin 用那個 release 的號碼（#108），其他的 patch/minor/major bump plugin.json + marketplace.json + plugin 目錄下套件自己的版本檔（封閉列舉見 Step 5）")
 TaskCreate(name="update_marketplace_json", description="Step 6: 同步 marketplace.json 確認 version / description")
 TaskCreate(name="commit_and_push", description="Step 7: git add + commit + push")
 TaskCreate(name="tag_release", description="Step 7.5 (#42): git config harness-devtools.releaseTag 為 true（opt-in）時，push 後呼叫 scripts/release-tag.sh 打版號 tag 並推送；沒開或沒打成都不中止，結果寫進 Step 9 回報")
@@ -177,9 +177,10 @@ options:
 question: "Release 有 $BINARY_NAME，但可能是舊版。source code 從那次 release 後有改動嗎？"
 options:
   - "沒改動，release 是最新"
-  - "有改動但先 deploy plugin，之後再發 binary"
   - "有改動，我先去跑 /harness-devtools:mcp-deploy 更新 binary"
 ```
+
+沒有「先 deploy plugin，之後再發 binary」這個選項：plugin 與它的 binary 一律同號（#108），Step 7 的檢查會拒絕還沒有 release 的號碼。
 
 **為什麼是 BLOCKER 而非 warning**：
 | 狀況 | 後果 |
@@ -332,7 +333,9 @@ binary 對應的獨立 repo（如 `PsychQuant/che-word-mcp`）才是使用者主
 
 ### Step 5: Version Bump
 
-問使用者版本號要怎麼升：
+**plugin 帶有 binary 時，不問 patch／minor／major（#108）**：version 就是要一起出去的那個 binary release 的號碼（Step 2.5 查到的那一版），pin 也是同一個。那個號碼沒有大過已發布的 plugin version 時，先用 `/harness-devtools:mcp-deploy`（CLI 用 `cli-deploy`）以更大的號碼重新發布 binary；只改了 skill 也一樣。已經上架的 plugin 之後的每一版，由 `mcp-deploy`／`cli-deploy` 的最後一步更新，不必再跑 plugin-deploy。
+
+其他 plugin 問使用者版本號要怎麼升：
 
 ```
 目前版本：{current_version}
