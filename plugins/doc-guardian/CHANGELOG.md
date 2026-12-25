@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/test-validate-changelog.py` 加兩條測試：對這個 repo 自己的兩份 plugin CHANGELOG（doc-guardian、harness-devtools）跑 `validate-changelog.py`，KAC 違規數必須是 0。README 寫的 dogfooding 指令在 main 上原本就因為 harness-devtools CHANGELOG 的兩個非 KAC 小節標題回 exit 2，新增的違規會被這兩筆已知的蓋過去（#78）。只看 KAC 違規數，不看版本同步；旁邊沒有那個 plugin 時（單獨安裝）跳過。
+
 ## [2.0.2] - 2026-07-31
 
 修掉兩代改名殘留的失效指令，以及設計文件中已被 2.0.0 推翻卻沒更新的內容。修的是 #1。

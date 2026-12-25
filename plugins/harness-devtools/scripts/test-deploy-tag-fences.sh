@@ -261,6 +261,31 @@ run bash "$W" "$T/stage.sh"
 same "a newly created CHANGELOG.md is committed" "$(git -C "$W" show HEAD:CHANGELOG.md 2>/dev/null)" first
 same "an unrelated new file is not committed" "$(git -C "$W" ls-tree --name-only HEAD scratch.txt)" ""
 same "an untracked package.json this release did not create is not committed (verify R4)" "$(git -C "$W" ls-tree --name-only HEAD package.json)" ""
+# #45: cli-deploy Phase 0 Step 3's tag fallback only reads version tags (v<digit>…), not the nearer idd-* tags
+echo "cli-deploy Phase 0 Step 3 tag fallback (#45)"
+hasnt "cli-deploy: every git describe --tags is limited to version tags with --match" "$(grep 'git describe --tags' "$PLUGIN_ROOT/skills/cli-deploy/SKILL.md" | grep -v -- "--match 'v\[0-9\]\*'")" 'git describe'
+fence cli-deploy "Phase 0 Step 3" "$T/d45.sh"
+git init -q -b main "$T/d45"; W="$T/d45"
+put "$W" a.txt 1; ci "$W"; git -C "$W" tag v1.2.0
+put "$W" a.txt 2; ci "$W"; git -C "$W" tag idd-45-baseline; git -C "$W" tag -a idd-45-verified -m v
+for sh in $SHELLS; do
+  run "$sh" "$W" "$T/d45.sh"
+  has "a v1.2.0 tag behind nearer idd-* tags → 1.2.0 ($sh)" "$OUT" "目前版本 1.2.0（取自 tag v1.2.0）"
+  hasnt "…not the idd tag ($sh)" "$OUT" "idd-45"
+done
+git init -q -b main "$T/d45i"; W="$T/d45i"
+put "$W" a.txt 1; ci "$W"; git -C "$W" tag idd-7-baseline
+run bash "$W" "$T/d45.sh"
+has "only idd-* tags → no version tag, the default 0.1.0" "$OUT" "找不到可用的版號 tag"
+hasnt "…and the idd tag is not a version" "$OUT" "idd-7"
+git init -q -b main "$T/d45q"; W="$T/d45q"
+put "$W" a.txt 1; ci "$W"; git -C "$W" tag "v1.0'x"
+run bash "$W" "$T/d45.sh"
+has "a v-tag with a character outside 0-9 A-Z a-z . + - is not taken as the version" "$OUT" "找不到可用的版號 tag"
+git init -q -b main "$T/d45n"; W="$T/d45n"
+put "$W" a.txt 1; ci "$W"
+run bash "$W" "$T/d45.sh"
+has "no tags at all → the default 0.1.0" "$OUT" "找不到可用的版號 tag"
 
 echo "plugin-deploy Step 7.5"
 mk pd; W="$T/pd"
@@ -311,6 +336,46 @@ fence plugin-deploy "Step 7.5: PLUGIN_NAME" "$T/pn.sh" "PLUGIN_NAME='{plugin-nam
 run bash "$T" "$T/pn.sh"
 has "plugin dir is its own git repo → no tag" "$OUT" "是另一個 git repo"
 same "…and nothing reached that repo's remote" "$(git --git-dir="$T/inner.git" for-each-ref --format=x | wc -l | tr -d ' ')" 0
+
+# #59: mcp-deploy Phase 4 Step 4 writes the wrapper from a quoted heredoc ($HOME, $BINARY, $@ stay literal),
+# so the REPO= line gets its owner/repo from a fixed marker replaced after the heredoc — not a literal "$MCP_REPO_FULL"
+echo "mcp-deploy Phase 4 Step 4 wrapper (#59)"
+fence mcp-deploy "<< 'WRAPPER'" "$T/w59.sh" "{project-name} ==> x-mcp" "{BinaryName} ==> XMCP"
+mkdir -p "$T/w59bin"; printf '#!/bin/sh\nexit 0\n' > "$T/w59bin/curl"; chmod +x "$T/w59bin/curl"
+for sh in $SHELLS; do
+  rm -rf "$T/p59"; mkdir -p "$T/p59/bin"
+  export MCP_REPO_FULL=o/r PLUGIN_DIR="$T/p59"; run "$sh" "$T" "$T/w59.sh"; unset MCP_REPO_FULL PLUGIN_DIR
+  same "MCP_REPO_FULL=o/r → the block succeeds ($sh)" "$RC" 0
+  W59="$T/p59/bin/x-mcp-wrapper.sh"
+  same "…the wrapper's REPO= line is the owner/repo ($sh)" "$(grep '^REPO=' "$W59" 2>/dev/null)" 'REPO="o/r"'
+  has "…\$HOME stays literal ($sh)" "$(cat "$W59" 2>/dev/null)" 'INSTALL_DIR="$HOME/bin"'
+  has "…\$BINARY and \$@ stay literal ($sh)" "$(cat "$W59" 2>/dev/null)" 'exec "$BINARY" "$@"'
+  same "…it is executable ($sh)" "$([ -x "$W59" ] && echo x)" x
+done
+# the generated wrapper, run with no MCP_REPO_FULL in its environment and no binary installed, asks o/r
+OUT=$(HOME="$T/h59" PATH="$T/w59bin:$PATH" bash "$T/p59/bin/x-mcp-wrapper.sh" 2>&1)
+has "the generated wrapper looks for releases of o/r without MCP_REPO_FULL set" "$OUT" "https://github.com/o/r/releases"
+for bad in "" "o/r\"; touch pwned; \"" "o#r/x" "o/r/x" "-o/r"; do
+  rm -rf "$T/p59"; mkdir -p "$T/p59/bin"
+  export MCP_REPO_FULL="$bad" PLUGIN_DIR="$T/p59"; run bash "$T" "$T/w59.sh"; unset MCP_REPO_FULL PLUGIN_DIR
+  same "MCP_REPO_FULL='$bad' → stops (rc 1)" "$RC" 1
+  same "…and writes no wrapper" "$(ls "$T/p59/bin")" ""
+done
+# a value with a newline: grep -x checks each line, so "o/r<NL>x/y" (every line an owner/repo) and "o/r<NL>" must be
+# refused before the heredoc — not left to sed, which fails on the newline after the wrapper is written
+for label in 'o/r<NL>x/y' 'o/r<NL>'; do
+  case "$label" in 'o/r<NL>x/y') bad=$'o/r\nx/y' ;; *) bad=$'o/r\n' ;; esac
+  rm -rf "$T/p59"; mkdir -p "$T/p59/bin"
+  export MCP_REPO_FULL="$bad" PLUGIN_DIR="$T/p59"; run bash "$T" "$T/w59.sh"; unset MCP_REPO_FULL PLUGIN_DIR
+  same "MCP_REPO_FULL='$label' (a newline) → stops (rc 1)" "$RC" 1
+  has "…at the owner/repo check, before the heredoc" "$OUT" "MCP_REPO_FULL 不是 owner/repo"
+  same "…and writes no wrapper" "$(ls "$T/p59/bin")" ""
+done
+# a failure after the heredoc (here: the .tmp path is a directory, so sed cannot write it) removes the half-written wrapper
+rm -rf "$T/p59"; mkdir -p "$T/p59/bin/x-mcp-wrapper.sh.tmp"
+export MCP_REPO_FULL=o/r PLUGIN_DIR="$T/p59"; run bash "$T" "$T/w59.sh"; unset MCP_REPO_FULL PLUGIN_DIR
+same "sed cannot write the .tmp file → stops (rc 1)" "$RC" 1
+same "…and leaves no wrapper with the marker behind" "$([ -e "$T/p59/bin/x-mcp-wrapper.sh" ] && echo left)" ""
 
 # opt-in (#42, 2026-11-10): plugin-deploy does not push a tag unless harness-devtools.releaseTag is true
 mk pdo; W="$T/pdo"
