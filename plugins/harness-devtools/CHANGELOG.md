@@ -9,9 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `scripts/test-plugin-health-snippets.sh`（16 條斷言）：從 SKILL.md 取出 Phase 3 的區塊，對暫存的 marketplace 執行（#26）。
+- `scripts/test-sign-pipeline-snippets.sh`（28 條斷言）：從 SKILL.md 取出 Step 3.2 的兩個區塊（填 `{{TARGET_NAME}}`、填 `{{SIGNING_IDENTIFIER}}`）實際執行，再跑裝好的腳本到 keychain 檢查為止；簽章與公證本身不在測試範圍（#36）。
 
 ### Fixed
 - `plugin-health`：Phase 3 的版本同步檢查遇到沒有 `version` 的 marketplace entry 會 `KeyError`，整段一行結果都印不出來。改用 `.get`，這種 entry 另外印一行「marketplace.json entry has no version」，其他 plugin 照常回報。這是 #26 列舉中的第 2 項，第 1、3–6、8、9 項未處理（#26）。
+- `mcp-sign-pipeline`：Step 3.2 裝進專案的 `scripts/sign-and-notarize.sh`，`ENTITLEMENTS` 的預設值寫死成 `Sources/CheICalMCP/Entitlements.plist`，而 Step 3.1 把 plist 放在 `Sources/$TARGET_NAME/`。target 不叫 `CheICalMCP` 的專案沒設 `ENTITLEMENTS` 就直接跑會停在「entitlements file not found」。模板改用 `{{TARGET_NAME}}`，Step 3.2 由 `cp` 改為 `sed` 代換；`TARGET_NAME` 是空的，或含英數與 `.` `_` `-` 以外的字元時，先停下不寫檔。已經用舊版裝好的專案不會自動更新，要重跑 Step 3.2 或手動改那一行（#36）。
 
 ## [3.0.0] - 2026-12-25
 
