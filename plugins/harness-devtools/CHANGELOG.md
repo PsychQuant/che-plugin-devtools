@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 閒置 CPU 的檢查（#119）。`scripts/check-cpu.swift` 啟動程式、不要它做事、量 60 秒的 CPU 時間，連同它啟動的子程式。門檻：MCP Server 是一顆核心的 0.01%，因為每個開著的 session 各啟動一份；其他是 0.1%。沒有量到以 2 結束，不算通過。標準、理由與找原因的方法在 `docs/idle-cpu.md`。
 - `mcp-check-cpu`、`cli-check-cpu`、`app-check-cpu`：平常單獨檢查用（#119）。
-- `.harness-release.json` 的 `idle`：`one-release.sh prepare` 會量列出的程式，超過就不準備發布；沒有這個設定時會說沒有量（#119）。
+- `.harness-release.json` 的 `idle`：`one-release.sh prepare` 會量列出的程式，超過或沒量到就不準備發布；沒有這個設定時會說沒有量。使用者看過結果決定照樣發布時用 `--accept-idle-cpu`（#119）。
 - `mcp-update`：把既有 MCP Server 的 protocol、SDK 與依賴升到最新，不加功能。做到開好 PR 為止，合併與發布另外問；最低系統提高時先問。Claude 可以自行啟動（#116）。
 
 ### Changed

@@ -8,7 +8,7 @@ A program that nobody uses does not use the processor, and one that does is foun
 
 ### Requirement: An idle program is measured by its processor time
 
-`check-cpu.swift` SHALL measure the processor time that a program and its descendants use while nobody asks the program for anything, and compare it with a limit in percent of one core. The limit SHALL be 0.01 for an MCP server, because every open session starts a copy of it, and 0.1 for any other program. It SHALL count descendants that ended during the measurement. For an MCP server it SHALL first complete `initialize` and `tools/list`. It SHALL end with 0 within the limit, 1 over it, and 2 when nothing was measured, with the reason; 2 is never a pass. After the measurement no process that it started SHALL still run.
+`check-cpu.swift` SHALL measure the processor time that a program and its descendants use while nobody asks the program for anything, and compare it with a limit in percent of one core. The limit SHALL be 0.01 for an MCP server, because every open session starts a copy of it, and 0.1 for any other program. It SHALL count descendants that ended during the measurement and descendants that detached themselves; one that detached within a tenth of a second and whose environment macOS hides MAY be missed. Output without end SHALL NOT make the program look idle. For an MCP server it SHALL first complete `initialize` and `tools/list`; an answer that is an error SHALL count as not measured, except that a server without tools does not know `tools/list`. It SHALL end with 0 within the limit, 1 over it, and 2 when nothing was measured, with the reason; 2 is never a pass. After the measurement, also when it is stopped by a signal, no process that came from it SHALL still run.
 
 #### Scenario: A server is measured
 
@@ -24,6 +24,8 @@ A program that nobody uses does not use the processor, and one that does is foun
 | works for 20 ms once a second | 1 |
 | starts another program twice a second, and waits for it | 1 |
 | ends | 2 |
+| answered with an error | 2 |
+| starts a program that detaches itself and loops | 1 |
 
 ##### Example: a server that needs a key
 
@@ -63,7 +65,7 @@ code:
 ---
 ### Requirement: A release does not go out with a program that is not quiet
 
-`mcp-deploy`, `cli-deploy` and `app-deploy` SHALL measure the program that will be released, for a command line tool each mode that keeps running, and SHALL stop when it is over the limit or was not measured. A user who has seen the number MAY decide to release anyway; the skill SHALL NOT decide that. `one-release.sh prepare` SHALL measure every program that `idle` in `.harness-release.json` names, SHALL refuse a release that is over the limit, and SHALL end with 1 when one was not measured. Without `idle` it SHALL say that nothing was measured.
+`mcp-deploy`, `cli-deploy` and `app-deploy` SHALL measure the program that will be released, for a command line tool each mode that keeps running, and SHALL stop when it is over the limit or was not measured. A user who has seen the number MAY decide to release anyway; the skill SHALL NOT decide that. `one-release.sh prepare` SHALL measure every program that `idle` in `.harness-release.json` names, SHALL refuse a release that is over the limit, and SHALL end with 1 when one was not measured, unless the user, having seen the answer, gave `--accept-idle-cpu`. Without `idle` it SHALL say that nothing was measured.
 
 #### Scenario: A release is prepared
 

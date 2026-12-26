@@ -46,7 +46,7 @@ TaskCreate(name="report_completion", description="Phase 5: 輸出版本資訊、
 **先看 repo 根目錄有沒有 `.harness-release.json`（#108）。** 有的話，整個發版交給 `scripts/one-release.sh`，不跑下面的步驟：
 
 1. `bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/one-release.sh" plan`：列出上次發版後的改動與建議的號碼，給使用者看。要用別的號碼，下一步帶 `--version`。設定檔沒有 `plugin_dir`（plugin 在別的 repo）時，`plan` 與 `prepare` 會讀這台電腦的每一個 marketplace，可能要幾分鐘：Bash 的 timeout 設 600000。它印出 `note:` 時（有 plugin 的版號讀不到，會列出是哪一個），先查那個 plugin 的版號：新號碼要比它大。只改了別的 repo 的 plugin 時，`plan` 會說這裡沒有改動，並印出要用的 `prepare --version`。
-2. `… prepare`：改所有版號、測試、建置，比對每個程式的簽章身分（#107），再量設定檔 `idle` 列出的程式閒置時的 CPU（#119，每個約一分鐘）。發布的是 MCP Server 而印出 `idle: not measured` 就停下，先把它加進 `idle`、commit、push。沒有東西離開這台電腦。release commit 另外收著給 `publish` 用，不放在任何 branch 上；不論成功或失敗，結束時檔案都和之前一樣。它跑的時候不要在同一個資料夾 commit。失敗時改好、commit、push 之後再跑一次。回報簽章身分變了時**停下**，照它印的原因修好簽章；使用者明說要換身分時，先把印出的步驟寫進 CHANGELOG、commit、push，再帶 `--new-identity` 重跑；`publish` 完成後用 `gh release edit v<號碼> --notes-file <檔>` 把同樣的步驟加進 release notes（先用 `gh release view` 取出自動產生的內容，不要蓋掉）。
+2. `… prepare`：改所有版號、測試、建置，比對每個程式的簽章身分（#107），再量設定檔 `idle` 列出的程式閒置時的 CPU（#119，每個約一分鐘）。發布的是 MCP Server 而印出 `idle: not measured` 就停下，先把它加進 `idle`、commit、push（不是 release 檔案的 server 用 `command`，例如 `["node", "dist/index.js"]`）。超過或沒量到時 `prepare` 會停；使用者看過結果、明說照樣發布時，才帶 `--accept-idle-cpu` 重跑，並把結果寫進 CHANGELOG。沒有東西離開這台電腦。release commit 另外收著給 `publish` 用，不放在任何 branch 上；不論成功或失敗，結束時檔案都和之前一樣。它跑的時候不要在同一個資料夾 commit。失敗時改好、commit、push 之後再跑一次。回報簽章身分變了時**停下**，照它印的原因修好簽章；使用者明說要換身分時，先把印出的步驟寫進 CHANGELOG、commit、push，再帶 `--new-identity` 重跑；`publish` 完成後用 `gh release edit v<號碼> --notes-file <檔>` 把同樣的步驟加進 release notes（先用 `gh release view` 取出自動產生的內容，不要蓋掉）。
 3. 把 `prepare` 最後一行（要推什麼、發布什麼）給使用者看，**他同意後**才跑 `… publish --version <號碼>`：公證、推 tag、發布 binary、下載回來核對，最後才推 plugin。中途失敗就照它印的原因處理，再跑一次 `publish`，做完的步驟不會重做。
 4. 照它印的 `next:` 跑 `/harness-devtools:plugin-update`。
 
@@ -252,9 +252,9 @@ echo "exit: $?"
 |---|---|
 | 0 | 繼續，把那一行寫進完成報告 |
 | 1 | **停下，不發布**。照 `${CLAUDE_PLUGIN_ROOT}/docs/idle-cpu.md` 找原因並修正，重新建置後再量。使用者看過數字、明說這一版照樣發布時才繼續，並把數字寫進 CHANGELOG |
-| 2 | **停下**。沒有量到不等於通過：照印出的原因處理後重量 |
+| 2 | **停下**。沒有量到不等於通過：照印出的原因處理後重量。處理不了時說出原因，使用者明說照樣發布才繼續 |
 
-需要憑證才啟動的 server，用測試用的憑證。只在 macOS 上能量；在別的系統上發布時，照實回報沒有量。
+需要憑證才啟動的 server，用測試用的憑證。只在 macOS 上能量。在別的系統上發布等於沒有量到：同樣停下來，說明後由使用者決定。
 
 ---
 

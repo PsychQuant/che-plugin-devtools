@@ -245,7 +245,7 @@ mkdir -p {project-path}/src/{project_name}
 
 #### B2: pyproject.toml
 
-`requires-python` 用 README 寫的最低版本。`dependencies` 留空，下一步由 `uv add` 填：
+`requires-python` 用 README 寫的最低版本。`dependencies` 留空，由後面的 `uv add` 填：
 
 ```toml
 [build-system]
@@ -264,12 +264,13 @@ dependencies = []
 ```
 
 ```bash
-cd {project-path} && uv add <README 寫的套件>     # 沒有 uv 時：pip install，再把裝到的版本寫成下限
+cd {project-path} && touch src/{project_name}/__init__.py      # 先有這個檔案，uv add 才建得出專案
+uv add <README 寫的套件>     # 沒有 uv 時：pip install，再把裝到的版本寫成下限
 ```
 
 #### B3: server.py
 
-`src/{project_name}/__init__.py` 是空檔案。`src/{project_name}/__main__.py` 匯入 `server.main` 並執行它。
+`src/{project_name}/__main__.py` 匯入 `server.main` 並執行它。
 
 `src/{project_name}/server.py` 照 README 最小的 server 範例寫，不要用這裡沒有寫出來的記憶。內容要有：
 

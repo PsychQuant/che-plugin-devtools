@@ -112,7 +112,7 @@ xcrun swift "${CLAUDE_PLUGIN_ROOT:?}/scripts/check-cpu.swift" --pid <pid>
 echo "exit: $?"
 ```
 
-結束碼 0 繼續。1 是超過 0.1%：停下，照 `${CLAUDE_PLUGIN_ROOT}/docs/idle-cpu.md` 找原因；定期更新是這個 App 的功能時，說出間隔與用量，由使用者決定。2 是**沒有量到**，不是通過：照原因處理後重量。使用者不讓你開啟 App 時，回報寫「沒做」。
+結束碼 0 繼續。1 是超過 0.1%：停下，照 `${CLAUDE_PLUGIN_ROOT}/docs/idle-cpu.md` 找原因；定期更新是這個 App 的功能時，說出間隔與用量，由使用者決定。2 是**沒有量到**，不是通過：照原因處理後重量。使用者不讓你開啟 App，也是沒有量到：停下，說明後由使用者決定要不要照樣送公證，回報寫「沒做」。
 
 只是測試打包時，到這裡為止，回報哪些檢查還沒做。沒有 Developer ID 憑證也能測試，用 `--identity -`，並回報沒有驗證 Developer ID。
 
