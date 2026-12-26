@@ -104,6 +104,16 @@ app_tools sign --manifest "$WORK/manifest.json" --identity "<憑證的 SHA-1>"
 
 輸出會列出每一項的權限。**沙盒或其他該有的權限不見了就停下**：這種 App 的簽章仍然有效，後面的檢查抓不到。
 
+**量閒置時的 CPU（#119）**，在送公證之前。先看同一個 App 是不是已經在執行（`pgrep -x <執行檔名稱>`）：是的話，問使用者能不能先結束它，兩份同時開會共用設定與資料。再於背景開啟簽好的這一份，關閉它的視窗，不要操作，量完結束它：
+
+```bash
+open -g "$WORK/release/<名稱>.app"; sleep 5; pgrep -x <執行檔名稱>      # 記下 pid
+xcrun swift "${CLAUDE_PLUGIN_ROOT:?}/scripts/check-cpu.swift" --pid <pid>
+echo "exit: $?"
+```
+
+結束碼 0 繼續。1 是超過 0.1%：停下，照 `${CLAUDE_PLUGIN_ROOT}/docs/idle-cpu.md` 找原因；定期更新是這個 App 的功能時，說出間隔與用量，由使用者決定。2 是**沒有量到**，不是通過：照原因處理後重量。使用者不讓你開啟 App 時，回報寫「沒做」。
+
 只是測試打包時，到這裡為止，回報哪些檢查還沒做。沒有 Developer ID 憑證也能測試，用 `--identity -`，並回報沒有驗證 Developer ID。
 
 ## 5. 公證與打包

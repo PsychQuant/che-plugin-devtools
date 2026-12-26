@@ -26,7 +26,7 @@ disable-model-invocation: true
 **先看 repo 根目錄有沒有 `.harness-release.json`（#108）。** 有的話，整個發版交給 `scripts/one-release.sh`，不跑下面的步驟：
 
 1. `bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/one-release.sh" plan`：列出上次發版後的改動與建議的號碼，給使用者看。要用別的號碼，下一步帶 `--version`。設定檔沒有 `plugin_dir`（plugin 在別的 repo）時，`plan` 與 `prepare` 會讀這台電腦的每一個 marketplace，可能要幾分鐘：Bash 的 timeout 設 600000。它印出 `note:` 時（有 plugin 的版號讀不到，會列出是哪一個），先查那個 plugin 的版號：新號碼要比它大。只改了別的 repo 的 plugin 時，`plan` 會說這裡沒有改動，並印出要用的 `prepare --version`。
-2. `… prepare`：改所有版號、測試、建置，再比對每個程式的簽章身分（#107）。沒有東西離開這台電腦。release commit 另外收著給 `publish` 用，不放在任何 branch 上；不論成功或失敗，結束時檔案都和之前一樣。它跑的時候不要在同一個資料夾 commit。失敗時改好、commit、push 之後再跑一次。回報簽章身分變了時**停下**，照它印的原因修好簽章；使用者明說要換身分時，先把印出的步驟寫進 CHANGELOG、commit、push，再帶 `--new-identity` 重跑；`publish` 完成後用 `gh release edit v<號碼> --notes-file <檔>` 把同樣的步驟加進 release notes（先用 `gh release view` 取出自動產生的內容，不要蓋掉）。
+2. `… prepare`：改所有版號、測試、建置，比對每個程式的簽章身分（#107），再量設定檔 `idle` 列出的程式閒置時的 CPU（#119，每個約一分鐘）。有常駐模式（daemon、`watch`、`serve`）而印出 `idle: not measured` 就停下，先把它加進 `idle`、commit、push。沒有東西離開這台電腦。release commit 另外收著給 `publish` 用，不放在任何 branch 上；不論成功或失敗，結束時檔案都和之前一樣。它跑的時候不要在同一個資料夾 commit。失敗時改好、commit、push 之後再跑一次。回報簽章身分變了時**停下**，照它印的原因修好簽章；使用者明說要換身分時，先把印出的步驟寫進 CHANGELOG、commit、push，再帶 `--new-identity` 重跑；`publish` 完成後用 `gh release edit v<號碼> --notes-file <檔>` 把同樣的步驟加進 release notes（先用 `gh release view` 取出自動產生的內容，不要蓋掉）。
 3. 把 `prepare` 最後一行（要推什麼、發布什麼）給使用者看，**他同意後**才跑 `… publish --version <號碼>`：公證、推 tag、發布 binary、下載回來核對，最後才推 plugin。中途失敗就照它印的原因處理，再跑一次 `publish`，做完的步驟不會重做。
 4. 照它印的 `next:` 跑 `/harness-devtools:plugin-update`。
 
@@ -268,6 +268,21 @@ echo "exit: $?"
 | 3 | `changed` | **停下**。告訴使用者：發布之後，每個給過權限的人都要移除舊項目、重新加入（script 已印出步驟）。印的是 `lacks entitlements` 時，身分沒變，是簽章時漏了 `--entitlements`：修好重簽，不要照樣發布。其他常見原因是這次沒有用原本的憑證簽，或識別碼變了。用 AskUserQuestion 問「中止並修好簽章（預設）」或「照樣發布」；選照樣發布時，把印出的步驟寫進這一版的 CHANGELOG 與 release notes |
 | 1 | `unknown`，或上面那一行 `✗` | **停下**，把原因告訴使用者。沒比到不等於沒變。唯一的例外：這個專案還沒有任何 GitHub remote（`git remote` 沒有輸出），那就沒有上一版可比，照實回報後繼續 |
 | 2 | 用法說明 | 指令寫錯了：**停下**，改正後重跑 |
+
+### Step 6: 閒置 CPU 檢查（#119）
+
+只有會持續執行的模式（daemon、`watch`、`serve`、launchd 啟動的程式）要量。從 `--help` 與原始碼找；一個都沒有，就在完成報告寫「沒有常駐模式」，跳過這一步。每個模式各量一次。啟動它會改檔案或送出資料時，用測試用的設定：
+
+```bash
+xcrun swift "${CLAUDE_PLUGIN_ROOT:?}/scripts/check-cpu.swift" --run -- .release/<執行檔> <子指令> [參數…]
+echo "exit: $?"
+```
+
+| 結束碼 | 做什麼 |
+|---|---|
+| 0 | 繼續，把那一行寫進完成報告 |
+| 1 | **停下，不發布**。照 `${CLAUDE_PLUGIN_ROOT}/docs/idle-cpu.md` 找原因並修正，重新建置後再量。使用者看過數字、明說這一版照樣發布時才繼續，並把數字寫進 CHANGELOG |
+| 2 | **停下**。沒有量到不等於通過：照印出的原因處理後重量 |
 
 ---
 

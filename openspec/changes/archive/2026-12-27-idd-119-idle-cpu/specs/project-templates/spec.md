@@ -1,0 +1,20 @@
+## Purpose
+
+A new project starts with the releases of the day it is made.
+
+## ADDED Requirements
+
+### Requirement: A template states no version of a dependency
+
+The skills that make a new project SHALL NOT state the version of a dependency or of its language in a template. They SHALL look it up when the project is made. For an MCP SDK they SHALL read the official README first, with livedocs or, without it, WebFetch, and take the name of the package and the way to write a server from there: a package that was renamed still has a latest version under its old name. When the README cannot be read, they SHALL stop and say so. A build that fails with the current release SHALL be fixed with the migration guide, not with an older release.
+
+#### Scenario: A project is made
+
+- **WHEN** `mcp-new-app` makes a project in Swift with the versions of that day
+- **THEN** it builds, its test passes, it answers a call, and it is quiet while idle
+
+##### Example: the package was renamed
+
+- **GIVEN** `@modelcontextprotocol/sdk` with 1.32.3 as its latest version, and a README that installs `@modelcontextprotocol/server`
+- **WHEN** a project in TypeScript is made
+- **THEN** it depends on `@modelcontextprotocol/server`

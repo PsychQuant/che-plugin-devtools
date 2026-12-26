@@ -14,7 +14,7 @@ claude plugin install doc-guardian@che-plugin-devtools
 
 | Plugin | 版本 | 做什麼 |
 |---|---|---|
-| [`harness-devtools`](plugins/harness-devtools) | 3.0.1 | 外掛、MCP、Swift CLI 和 iOS／macOS App 的開發與發布（30 個技能）|
+| [`harness-devtools`](plugins/harness-devtools) | 3.0.1 | 外掛、MCP、Swift CLI 和 iOS／macOS App 的開發與發布（33 個技能）|
 | [`doc-guardian`](plugins/doc-guardian) | 2.0.2 | 文件紀律守門：CHANGELOG / README / CLAUDE.md / wiki 不准落後於 code（4 skills + 3 hooks）|
 
 兩者互補：**harness-devtools 管「怎麼把東西發布出去」，doc-guardian 管「發布時文件要對」。**
@@ -40,7 +40,9 @@ claude plugin install doc-guardian@che-plugin-devtools
 xcrun swift test --package-path plugins/harness-devtools/app-tools \
   --scratch-path "$HOME/Library/Caches/harness-devtools/app-tools"       # 122 項，會實際建置 App；沒有 XcodeGen 時略過 4 項
 bash    plugins/harness-devtools/scripts/test-resolve-marketplace.sh     # 156（在暫存的假 HOME 底下跑，不讀本機的 ~/Developer）
-bash    plugins/harness-devtools/scripts/test-one-release.sh             # 150
+bash    plugins/harness-devtools/scripts/test-one-release.sh             # 160
+bash    plugins/harness-devtools/scripts/test-check-cpu.sh               # 19（約 15 秒）
+bash    plugins/harness-devtools/scripts/test-mcp-new-app-template.sh    # 6（要連網路，1 到 3 分鐘；用最新的套件建置範本）
 bash    plugins/harness-devtools/scripts/test-plugin-release-check.sh    # 85
 bash    plugins/harness-devtools/scripts/test-signing-identity.sh        # 65
 bash    plugins/harness-devtools/scripts/test-check-skill-references.sh  # 15

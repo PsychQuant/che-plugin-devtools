@@ -20,6 +20,8 @@
 #   notarize       optional. The first command that sends anything away, so it runs in publish. It may change $RELEASE_OUT
 #   assets         the names of those files. prepare compares the signature of each program with the last release (#107), and
 #                  refuses another identity, which costs users the permissions they gave. --new-identity says that it is meant
+#   idle           optional: [{"asset": "...", "as": "mcp"}] or [{"asset": "...", "as": "run", "arguments": ["serve"]}]. prepare
+#                  starts each of these programs and refuses one that uses the processor while idle (#119, docs/idle-cpu.md)
 #   The commands get RELEASE_VERSION, RELEASE_TAG, RELEASE_OUT and RELEASE_COMMIT. While test and build run, the new number is in
 #   the files and HEAD is still the commit before: a build from a clean copy has to take $RELEASE_COMMIT, not HEAD. publish takes this file from the release commit, and the scripts that notarize calls from the checkout.
 #
@@ -58,7 +60,7 @@ def stop(text): print("one-release: " + text, file=sys.stderr); sys.exit(1)
 try: c = json.load(open(sys.argv[1], encoding="utf-8"))
 except Exception as e: stop("%s cannot be read: %s" % (sys.argv[1], e))
 if not isinstance(c, dict): stop("%s is not a JSON object" % sys.argv[1])
-known = {"repository", "plugin_dir", "version_files", "test", "build", "notarize", "assets"}
+known = {"repository", "plugin_dir", "version_files", "test", "build", "notarize", "assets", "idle"}
 if set(c) - known: stop("%s has unknown keys: %s" % (sys.argv[1], ", ".join(sorted(set(c) - known))))
 for k in ("repository", "test", "build"):
     if not isinstance(c.get(k), str) or not c[k].strip(): stop("%s needs \"%s\"" % (sys.argv[1], k))
@@ -67,6 +69,13 @@ if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*", 
 a = c.get("assets")
 if not isinstance(a, list) or not a or not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", x) for x in a) or len(set(a)) != len(a):
     stop("\"assets\" must be a list of different file names")
+idle = c.get("idle", [])
+if not isinstance(idle, list): stop("\"idle\" must be a list")
+for e in idle:
+    g = e.get("arguments", []) if isinstance(e, dict) else None
+    if g is None or set(e) - {"asset", "as", "arguments"} or e.get("asset") not in a or e.get("as") not in ("mcp", "run") \
+       or not isinstance(g, list) or not all(isinstance(x, str) and not re.search(r"[\t\n]", x) for x in g):
+        stop("an entry of \"idle\" needs \"asset\", one of \"assets\", and \"as\", which is mcp or run; \"arguments\" is a list of texts")
 top = os.path.realpath(".")
 def inside(p):
     if os.path.isabs(p) or os.path.realpath(p) != os.path.join(top, os.path.normpath(p)): stop("%s is not a plain path in the repository" % p)
@@ -89,6 +98,9 @@ for f in c.get("version_files", []):
 if not places: stop("%s names no plugin and no version file" % sys.argv[1])
 what = sys.argv[2]
 if what == "conf":
+    if sys.argv[3] == "idle":
+        for e in idle: print(e["as"], e["asset"], *e.get("arguments", []), sep="\t")
+        sys.exit()
     v = c.get(sys.argv[3], "")
     print("\n".join(v) if isinstance(v, list) else v); sys.exit()
 bufs = {}
@@ -305,6 +317,24 @@ identity() {
     esac
   done <<<"$ASSETS"
 }
+# A program that is started once for each session must not use the processor while nobody asks it for anything (#119).
+idle() {
+  local list a rc; local -a f
+  list=$(conf idle) || fail "idle could not be read from $CONFIG"
+  [ -n "$list" ] || { step "idle: not measured. When this release has an MCP server or another program that keeps running, name it in \"idle\" of $CONFIG"; return 0; }
+  while IFS= read -r a; do
+    IFS=$'\t' read -r -a f <<<"$a"
+    step "idle: ${f[1]}, about a minute"
+    # A copy: the files of the release stay as build wrote them.
+    mkdir -p "$S/idle" && install -m 755 "$OUT/${f[1]}" "$S/idle/${f[1]}" || fail "build did not put ${f[1]} into \$RELEASE_OUT"
+    xcrun swift "$HERE/check-cpu.swift" "--${f[0]}" --seconds "${ONE_RELEASE_IDLE_SECONDS:-60}" -- "$S/idle/${f[1]}" ${f[@]+"${f[@]:2}"} </dev/null; rc=$?
+    case "$rc" in
+      0) ;;
+      1) refuse "${f[1]} uses the processor while idle (the numbers are above). docs/idle-cpu.md says how to find the cause" ;;
+      *) fail "the idle use of ${f[1]} could not be measured (the reason is above)" ;;
+    esac
+  done <<<"$list"
+}
 WROTE=no; C=""
 # put_back: the files as they were before prepare. It runs at every end of prepare, also after Ctrl-C. The branch never moved.
 put_back() {
@@ -351,6 +381,7 @@ if [ "$cmd" = prepare ]; then
   # What was tested is, byte for byte, what the release commit has.
   aside add -A && [ "$(aside write-tree)" = "$TREE" ] || refuse "the repository changed while test and build ran, so what was tested is not what would be published: $(aside diff --cached --name-only "$TREE" | head -3 | tr '\n' ' ')"
   identity
+  idle
   sums "$OUT" > "$S/sums" || fail "build did not put every file into \$RELEASE_OUT: $(words)"
   put_back || fail "nothing is prepared (the reason is above)"
   printf '%s\n' "$C" > "$S/commit" || fail "$S/commit could not be written"

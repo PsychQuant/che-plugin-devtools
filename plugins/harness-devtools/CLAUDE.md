@@ -171,19 +171,24 @@ bash "$HELPER" --dir <版本根目錄> --commit HEAD --name-style v|plugin [--pl
 
 **為什麼**：2026-11-09 用 plugin-update 發 iss-compute-mcp 0.7.0，整條流程沒有一步建立版號 tag；mcp-deploy／cli-deploy 則讓 GitHub 在當下的 remote main 上建 tag，不保證落在 release commit、也不比對版號。#42 的交叉驗證抓到的缺陷多半在「怎麼讀版本」（hatch 的讀法、Swift 字串常值、merge 歷史）與「HEAD 是否真的在 remote 上」，這些只寫在 helper 與 fence 裡，各 skill 自己重寫會再犯一次。
 
+## 閒置 CPU 與版本：兩條寫 skill 時要守的規則（#119）
+
+- **發布的流程一定要量閒置的 CPU。** 新增發布管道時接上 `scripts/check-cpu.swift`，結束碼 2（沒有量到）當成沒過。門檻只寫在 `docs/idle-cpu.md` 與這支程式。
+- **範本不寫依賴的版本，也不寫 SDK 的 API 細節當成事實。** 建立時現查，先讀官方 README 再查版本。`scripts/test-mcp-new-app-template.sh` 會擋下寫死的版本，並用當時最新的套件實際建置 Swift 範本。
+
 ## skill 的命名
 
 | 前綴 | 產物 | 典型鏈路 |
 |---|---|---|
 | `plugin-*` | Claude Code plugin | create → upgrade → deploy → update → health/debug |
-| `mcp-*` | MCP server | new-app → sign-pipeline → deploy → publish → test/diagnose |
-| `cli-*` | Swift CLI | new-app → deploy → install → upgrade |
+| `mcp-*` | MCP server | new-app → sign-pipeline → deploy → publish → test/diagnose/check-cpu |
+| `cli-*` | Swift CLI | new-app → check-cpu → deploy → install → upgrade |
 | `app-*` | iOS／macOS App | create → testflight（iOS、macOS）／deploy（公證後直接下載，只限 macOS）→ update（更新已安裝的 App，只限 macOS） |
 | `skill-*` | 單一 skill | create |
 
 前四列是發布管道的四個領域；`skill-*` 不屬於發布管道，目前只有 `skill-create` 一個。
 
-前綴天然不衝突（已驗證 29 個 skill 零重名），合併後可直接並置。
+前綴天然不衝突（已驗證 33 個 skill 零重名），合併後可直接並置。
 
 `app-*` 的邊界規則、搬動範圍與拆分條件在 `docs/design-principles.md` 的「`app-*` 的邊界」。
 
