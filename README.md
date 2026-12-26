@@ -14,7 +14,7 @@ claude plugin install doc-guardian@che-plugin-devtools
 
 | Plugin | 版本 | 做什麼 |
 |---|---|---|
-| [`harness-devtools`](plugins/harness-devtools) | 3.0.1 | 外掛、MCP、Swift CLI 和 iOS／macOS App 的開發與發布（33 個技能）|
+| [`harness-devtools`](plugins/harness-devtools) | 3.1.0 | 外掛、MCP、Swift CLI 和 iOS／macOS App 的開發與發布（33 個技能）|
 | [`doc-guardian`](plugins/doc-guardian) | 2.0.2 | 文件紀律守門：CHANGELOG / README / CLAUDE.md / wiki 不准落後於 code（4 skills + 3 hooks）|
 
 兩者互補：**harness-devtools 管「怎麼把東西發布出去」，doc-guardian 管「發布時文件要對」。**
