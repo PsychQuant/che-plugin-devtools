@@ -5,6 +5,7 @@
 #   one-release.sh plan                        what changed since the last release, and the next number
 #   one-release.sh prepare [--version x.y.z]   write the number everywhere, test, build. Nothing leaves this computer, and the
 #                          [--new-identity]    files are as before at the end. The release commit is made aside, on no branch
+#                          [--accept-idle-cpu]
 #   one-release.sh publish --version x.y.z     notarize, release the binary, look at it, and push the branch last
 #   All take --dir <repository>, by default the current folder.
 #
@@ -20,6 +21,12 @@
 #   notarize       optional. The first command that sends anything away, so it runs in publish. It may change $RELEASE_OUT
 #   assets         the names of those files. prepare compares the signature of each program with the last release (#107), and
 #                  refuses another identity, which costs users the permissions they gave. --new-identity says that it is meant
+#   idle           optional: the programs that prepare starts, to refuse one that uses the processor while idle (#119,
+#                  docs/idle-cpu.md). An MCP server: {"asset": "...", "as": "mcp"}. Another program that keeps running:
+#                  {"asset": "...", "as": "run", "arguments": ["serve"]}. One that is no file of the release has "command", the
+#                  words that start it at the top of the repository: {"command": ["node", "dist/index.js"], "as": "mcp"}.
+#                  "seconds" measures longer than 60, for a program with a slow timer. --accept-idle-cpu goes on although the
+#                  answer is not good, for a user who has seen it
 #   The commands get RELEASE_VERSION, RELEASE_TAG, RELEASE_OUT and RELEASE_COMMIT. While test and build run, the new number is in
 #   the files and HEAD is still the commit before: a build from a clean copy has to take $RELEASE_COMMIT, not HEAD. publish takes this file from the release commit, and the scripts that notarize calls from the checkout.
 #
@@ -29,15 +36,16 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/plugin-binary-meta.sh" || { echo "one-release: plugin-binary-meta.sh could not be loaded" >&2; exit 1; }
 . "$HERE/resolve-marketplace.sh" || { echo "one-release: resolve-marketplace.sh could not be loaded" >&2; exit 1; }
 set +e
-usage() { echo "one-release: $1" >&2; echo "usage: one-release.sh check | plan | prepare [--version X.Y.Z] [--new-identity] | publish --version X.Y.Z   [--dir REPOSITORY]" >&2; exit 2; }
+usage() { echo "one-release: $1" >&2; echo "usage: one-release.sh check | plan | prepare [--version X.Y.Z] [--new-identity] [--accept-idle-cpu] | publish --version X.Y.Z   [--dir REPOSITORY]" >&2; exit 2; }
 refuse() { echo "RELEASE: refused — $1"; exit 3; }
 fail() { echo "RELEASE: unknown — $1"; exit 1; }
 step() { echo "== $1"; }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
-DIR=.; VERSION=""; NEW_IDENTITY=no
+DIR=.; VERSION=""; NEW_IDENTITY=no; ACCEPT_IDLE=no
 while [ $# -gt 0 ]; do
   if [ "$1" = --new-identity ] && [ "$cmd" = prepare ]; then NEW_IDENTITY=yes; shift; continue; fi
+  if [ "$1" = --accept-idle-cpu ] && [ "$cmd" = prepare ]; then ACCEPT_IDLE=yes; shift; continue; fi
   [ $# -ge 2 ] && [ -n "$2" ] || usage "$1 needs a value"
   case "$1" in --dir) DIR=$2 ;; --version) VERSION=${2#v} ;; *) usage "unknown option $1" ;; esac
   shift 2
@@ -58,7 +66,7 @@ def stop(text): print("one-release: " + text, file=sys.stderr); sys.exit(1)
 try: c = json.load(open(sys.argv[1], encoding="utf-8"))
 except Exception as e: stop("%s cannot be read: %s" % (sys.argv[1], e))
 if not isinstance(c, dict): stop("%s is not a JSON object" % sys.argv[1])
-known = {"repository", "plugin_dir", "version_files", "test", "build", "notarize", "assets"}
+known = {"repository", "plugin_dir", "version_files", "test", "build", "notarize", "assets", "idle"}
 if set(c) - known: stop("%s has unknown keys: %s" % (sys.argv[1], ", ".join(sorted(set(c) - known))))
 for k in ("repository", "test", "build"):
     if not isinstance(c.get(k), str) or not c[k].strip(): stop("%s needs \"%s\"" % (sys.argv[1], k))
@@ -67,6 +75,15 @@ if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*", 
 a = c.get("assets")
 if not isinstance(a, list) or not a or not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", x) for x in a) or len(set(a)) != len(a):
     stop("\"assets\" must be a list of different file names")
+idle = c.get("idle", [])
+if not isinstance(idle, list): stop("\"idle\" must be a list")
+for e in idle:
+    def words(k): return isinstance(e.get(k, []), list) and all(isinstance(x, str) and not re.search(r"[\x1f\n]", x) for x in e.get(k, []))
+    if not isinstance(e, dict) or set(e) - {"asset", "command", "as", "arguments", "seconds"} or ("asset" in e) == ("command" in e) \
+       or ("asset" in e and e["asset"] not in a) or ("command" in e and ("arguments" in e or not e["command"])) \
+       or e.get("as") not in ("mcp", "run") or not words("arguments") or not words("command"):
+        stop("an entry of \"idle\" needs \"as\", which is mcp or run, and either \"asset\", one of \"assets\", with \"arguments\" if it takes any, or \"command\". Both are lists of texts")
+    if type(e.get("seconds", 60)) is not int or not 1 <= e.get("seconds", 60) <= 3600: stop("\"seconds\" in \"idle\" is a number from 1 to 3600")
 top = os.path.realpath(".")
 def inside(p):
     if os.path.isabs(p) or os.path.realpath(p) != os.path.join(top, os.path.normpath(p)): stop("%s is not a plain path in the repository" % p)
@@ -89,6 +106,10 @@ for f in c.get("version_files", []):
 if not places: stop("%s names no plugin and no version file" % sys.argv[1])
 what = sys.argv[2]
 if what == "conf":
+    if sys.argv[3] == "idle":
+        # The dot keeps an empty last word: bash drops one.
+        for e in idle: print(e["as"], e.get("seconds", 60), e.get("asset", ""), *e.get("command", e.get("arguments", [])), ".", sep="\x1f")
+        sys.exit()
     v = c.get(sys.argv[3], "")
     print("\n".join(v) if isinstance(v, list) else v); sys.exit()
 bufs = {}
@@ -305,6 +326,30 @@ identity() {
     esac
   done <<<"$ASSETS"
 }
+# A program that is started once for each session must not use the processor while nobody asks it for anything (#119).
+idle() {
+  local list line rc name here; local -a f w
+  list=$(conf idle) || fail "idle could not be read from $CONFIG"
+  [ -n "$list" ] || { step "idle: not measured. When this release has an MCP server or another program that keeps running, name it in \"idle\" of $CONFIG"; return 0; }
+  # Copies, in a folder of their own: the files of the release stay as build wrote them, and what a program writes beside
+  # itself does not get into the repository.
+  rm -rf "$S/idle"; mkdir -p "$S/idle/bin" "$S/idle/work" && here=$(cd "$S/idle" && pwd -P) || fail "$S/idle could not be made"
+  while IFS= read -r line; do
+    IFS=$'\x1f' read -r -a f <<<"$line"
+    w=("${f[@]:3:${#f[@]}-4}"); name=${f[2]:-${w[*]}}
+    step "idle: $name, ${f[1]} seconds"
+    if [ -n "${f[2]}" ]; then
+      install -m 755 "$OUT/${f[2]}" "$here/bin/${f[2]}" || fail "build did not put ${f[2]} into \$RELEASE_OUT"
+      ( cd "$here/work" && exec xcrun swift "$HERE/check-cpu.swift" "--${f[0]}" --seconds "${f[1]}" -- "$here/bin/${f[2]}" ${w[@]+"${w[@]}"} ) </dev/null; rc=$?
+    else
+      xcrun swift "$HERE/check-cpu.swift" "--${f[0]}" --seconds "${f[1]}" -- "${w[@]}" </dev/null; rc=$?
+    fi
+    [ "$rc" = 0 ] && continue
+    if [ "$ACCEPT_IDLE" = yes ]; then step "idle: $name is accepted as it is. Put the answer above into the CHANGELOG"; continue; fi
+    [ "$rc" = 1 ] && refuse "$name uses the processor while idle (the numbers are above). docs/idle-cpu.md says how to find the cause. A user who has seen them can decide for --accept-idle-cpu"
+    fail "the idle use of $name could not be measured (the reason is above). A user who has seen it can decide for --accept-idle-cpu"
+  done <<<"$list"
+}
 WROTE=no; C=""
 # put_back: the files as they were before prepare. It runs at every end of prepare, also after Ctrl-C. The branch never moved.
 put_back() {
@@ -347,9 +392,9 @@ if [ "$cmd" = prepare ]; then
     || fail "the release commit could not be made"
   NUMBERS=$(py numbers) || fail "a version could not be read after it was written"
   pin_is "$VERSION"
-  command_of test; command_of build
+  command_of test; command_of build; idle
   # What was tested is, byte for byte, what the release commit has.
-  aside add -A && [ "$(aside write-tree)" = "$TREE" ] || refuse "the repository changed while test and build ran, so what was tested is not what would be published: $(aside diff --cached --name-only "$TREE" | head -3 | tr '\n' ' ')"
+  aside add -A && [ "$(aside write-tree)" = "$TREE" ] || refuse "the repository changed while test and build ran, or a program of \"idle\", so what was tested is not what would be published: $(aside diff --cached --name-only "$TREE" | head -3 | tr '\n' ' ')"
   identity
   sums "$OUT" > "$S/sums" || fail "build did not put every file into \$RELEASE_OUT: $(words)"
   put_back || fail "nothing is prepared (the reason is above)"

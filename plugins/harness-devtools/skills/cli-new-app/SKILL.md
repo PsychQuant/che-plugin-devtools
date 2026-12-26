@@ -5,7 +5,7 @@ description: |
   Use when: 要從零寫一個命令列工具；「建新的 CLI 專案」「Swift CLI 骨架」「new CLI app」；想要一個能被 cli-deploy 直接發布的專案結構。
   防止的失敗：手刻 Package.swift 漏掉 ArgumentParser 依賴；沒建 Version.swift，導致日後 cli-deploy 找不到版本號可 bump、--version 也做不出來。
 argument-hint: <project-name>
-allowed-tools: Read, Write, Edit, Bash, Grep, Glob, AskUserQuestion
+allowed-tools: Read, Write, Edit, Bash, Grep, Glob, WebFetch, AskUserQuestion, mcp__plugin_livedocs_livedocs__fetch_docs
 ---
 
 # CLI New App — 建立 Swift CLI 專案
@@ -38,8 +38,17 @@ cd {project-name}
 
 ### Step 1: Package.swift
 
+版本現查，不沿用這裡或別的專案的數字：
+
+```bash
+gh api repos/apple/swift-argument-parser/releases/latest --jq .tag_name     # {argument-parser-version}
+swift --version 2>/dev/null | grep -oE 'Swift version [0-9]+\.[0-9]+'         # {tools-version}
+```
+
+ArgumentParser 換了主版本，或建置不過時，用 livedocs（沒有就用 WebFetch）讀它的 README 與升級說明，不要退回舊版。
+
 ```swift
-// swift-tools-version: 6.0
+// swift-tools-version: {tools-version}
 
 import PackageDescription
 
@@ -52,7 +61,7 @@ let package = Package(
         .executable(name: "{binary-name}", targets: ["{target-name}"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0"),
+        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "{argument-parser-version}"),
     ],
     targets: [
         .executableTarget(
@@ -160,7 +169,7 @@ swift build
 
 下一步：
 1. 加入你的 subcommands
-2. `swift build` 測試
+2. `swift build` 測試；加了會持續執行的模式（daemon、watch、serve）時，用 `/harness-devtools:cli-check-cpu` 量閒置的 CPU
 3. （macOS 26 + 公開分發）裝簽章 pipeline：`/harness-devtools:mcp-sign-pipeline`
    - macOS 26 對 ad-hoc binary 收緊；若要對外分發給其他 macOS 26 使用者，必須走 Developer ID + hardened runtime + notarization
    - 純自用 / dev-only CLI 不需要（ad-hoc 仍能跑，只會 Gatekeeper warning）

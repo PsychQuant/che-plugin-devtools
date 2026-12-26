@@ -122,6 +122,16 @@ curl -L -o ~/bin/Binary https://github.com/.../releases/download/v1.2.0/Binary
 
 例外：`cli-upgrade` 做的是升版，名字卻是 upgrade。改名會影響現有的使用者，另外處理。
 
+## 閒置時不用 CPU
+
+發布前量一次閒置的 CPU，超過門檻不發布（#119）。標準、理由與修法在 [idle-cpu.md](idle-cpu.md)，這裡只記三個設計決定：
+
+1. **MCP 的門檻是其他產物的十分之一（0.01%）。** 每個開著的 session 各啟動一份，用量會累積；CLI 與 App 通常只開一份。
+2. **檢查接在流程裡，不靠 Claude 想起來要叫。** `mcp-new-app`、`mcp-update`、`mcp-test`、`mcp-deploy`、`cli-deploy`、`app-deploy` 與 `one-release.sh` 都會量。`*-check-cpu` 三個 skill 給平常單獨檢查用。
+3. **量測只有一支程式**（`scripts/check-cpu.swift`）。沒有量到以結束碼 2 結束，不能當成通過。
+
+沒有替 plugin 本身做這項檢查：plugin 沒有自己的程序。它帶的 MCP Server 與 CLI 各自在發布時量過；hook 只在事件發生時執行，執行完就結束。
+
 ## 除錯流程設計
 
 ### 三層診斷
@@ -183,12 +193,12 @@ mcp-tools/
 `app-*` 管 iOS 與 macOS App，以發布管道分 skill，不以平台分：同一個 target 可以同時支援兩個平台，用平台當前綴會讓它沒有歸屬。五條規則：
 
 1. 共用的是程式（`app-tools/`）與範本（`templates/app/`），不是 skill；`app-*` 之間不互相呼叫。
-2. `app-*` 對系列以外只依賴 `scripts/release-tag.sh`。
+2. `app-*` 對系列以外只依賴 `scripts/release-tag.sh`、`scripts/check-cpu.swift` 與 `docs/idle-cpu.md`。
 3. App 專案自己的 skill 呼叫 `app-*`，不能反過來；專案專屬的步驟留在專案。
 4. 能從 Xcode 專案讀到的，不另存一份。
 5. 每個 skill 各有自己的 spec。
 
-獨立成另一個 plugin 時，要搬的是 `skills/app-*`、`app-tools/`（含測試）、`templates/app/` 與 `scripts/release-tag.sh`。
+獨立成另一個 plugin 時，要搬的是 `skills/app-*`、`app-tools/`（含測試）、`templates/app/`，以及第 2 條列的檔案。
 
 兩種拆分，各有條件：
 

@@ -1,6 +1,6 @@
 # harness-devtools
 
-harness-devtools 3.0.1 提供 30 個 Claude Code 技能，協助開發者建置、發布與更新工具。
+harness-devtools 3.0.1 提供 33 個 Claude Code 技能，協助開發者建置、發布與更新工具。
 
 ## 安裝
 
@@ -35,7 +35,7 @@ harness-devtools 3.0.1 提供 30 個 Claude Code 技能，協助開發者建置�
 
 ## 先看這個：哪個 skill、什麼順序
 
-下面的表把 30 個 skill 逐條列出，但**逐條列表答不出「現在該跑哪一個」**——
+下面的表把 33 個 skill 逐條列出，但**逐條列表答不出「現在該跑哪一個」**——
 而選錯的代價不對稱：`plugin-update` 對一個還沒上架的 plugin 會走進錯誤的 repo
 （#16）。
 
@@ -80,6 +80,7 @@ binary（che-telegram-mcp 兩支 wrapper），Phase 1.5 與 Phase 5 逐 wrapper 
 | [`/harness-devtools:app-create`](skills/app-create/SKILL.md) | 建立 SwiftUI App 專案（iOS、macOS 或兩者），並把「要不要登入時開啟」「要發布到哪裡」這類決定記在 `app-decisions.json`。也能替既有的 App 補問。 |
 | [`/harness-devtools:app-testflight`](skills/app-testflight/SKILL.md) | 檢查組建編號、匯出並上傳 App Store Connect，等到處理完成。macOS 版還沒有實際上傳過。 |
 | [`/harness-devtools:app-deploy`](skills/app-deploy/SKILL.md) | 將 macOS App 簽章、公證、打包，發布到 GitHub Release，再下載回來核對。 |
+| [`/harness-devtools:app-check-cpu`](skills/app-check-cpu/SKILL.md) | 量 macOS App 沒有人操作時的 CPU（門檻 0.1%）。 |
 | [`/harness-devtools:app-update`](skills/app-update/SKILL.md) | 安裝時取代舊版，保留設定，啟動失敗時回復。 |
 
 `app-create` 需要 Xcode；建立新專案另需 [XcodeGen](https://github.com/yonaskolb/XcodeGen)（`brew install xcodegen`）。共用程式是 [`app-tools`](app-tools)，第一次使用時在你的 Mac 上編譯，約一分鐘。範本在 [`templates/app`](templates/app)。
@@ -122,6 +123,7 @@ binary（che-telegram-mcp 兩支 wrapper），Phase 1.5 與 Phase 5 逐 wrapper 
 | `/harness-devtools:mcp-upgrade` | 改善結構與加新功能：先出報告，你挑選後才改 |
 | `/harness-devtools:mcp-sync` | 同步 binary（`.build` → `mcpb/server` → `~/bin` 一致性）|
 | `/harness-devtools:mcp-test` | 完整功能測試（驗證所有 tools）|
+| `/harness-devtools:mcp-check-cpu` | 量閒置時的 CPU（門檻 0.01%），超過就找原因 |
 | `/harness-devtools:mcp-diagnose` | 連線診斷（連線、binary、基本呼叫）|
 | `/harness-devtools:mcp-debug` | 功能除錯（框架分析、權限問題、錯誤診斷）|
 | `/harness-devtools:mcp-issue` | 快速對 MCP repo 開 issue |
@@ -133,6 +135,7 @@ binary（che-telegram-mcp 兩支 wrapper），Phase 1.5 與 Phase 5 逐 wrapper 
 |---|---|
 | `/harness-devtools:cli-new-app` | 建立 Swift CLI 骨架（Package.swift + ArgumentParser + Version.swift）|
 | `/harness-devtools:cli-deploy` | 編譯 universal binary、建立 GitHub Release、安裝到 `~/bin` |
+| `/harness-devtools:cli-check-cpu` | 量常駐模式閒置時的 CPU（門檻 0.1%）|
 | `/harness-devtools:cli-install` | 從 GitHub Release 安裝到 `~/bin` |
 | `/harness-devtools:cli-upgrade` | 檢查並升級已安裝的 CLI 工具 |
 
@@ -147,6 +150,16 @@ binary（che-telegram-mcp 兩支 wrapper），Phase 1.5 與 Phase 5 逐 wrapper 
 > 三份 `tool-readme-sync-*.md` 內容不同（141 / 156 / 177 行，md5 各異），是同一條規則在三個 plugin 中各自演化的 drift 分支。合併需逐條判斷哪些差異是刻意的，列為後續 issue。
 
 ## Scripts
+
+### 閒置 CPU：`scripts/check-cpu.swift`（#119）
+
+```bash
+xcrun swift scripts/check-cpu.swift --mcp -- <MCP Server> [參數…]     # 門檻 0.01%
+xcrun swift scripts/check-cpu.swift --run -- <程式> [參數…]           # 門檻 0.1%
+xcrun swift scripts/check-cpu.swift --pid <pid>                       # 已經在執行的程式
+```
+
+結束碼：0 在門檻內、1 超過、2 沒有量到。標準與理由在 [docs/idle-cpu.md](docs/idle-cpu.md)。
 
 `scripts/resolve-marketplace.sh` — marketplace 路徑解析的 single source of truth。
 

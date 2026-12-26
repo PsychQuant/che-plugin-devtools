@@ -5,7 +5,7 @@ description: |
   Use when: 改完 MCP server 想確認沒有 regression；發 release 前的驗收；接手別人的 MCP 想知道哪些 tool 真的能用；「測一下這個 MCP」「跑 MCP 測試」。
   與鄰近 skill 的分工：連不上用 mcp-diagnose；單一 tool 出錯用 mcp-debug；本 skill 是全面掃描，最慢但最完整。
 argument-hint: <mcp-server-name>
-allowed-tools: Bash(claude mcp:*), Bash(grep:*), Read, Grep, Glob
+allowed-tools: Bash(claude mcp:*), Bash(grep:*), Bash(xcrun swift:*), Read, Grep, Glob
 ---
 
 # MCP Test - 完整功能測試
@@ -28,6 +28,7 @@ allowed-tools: Bash(claude mcp:*), Bash(grep:*), Read, Grep, Glob
 TaskCreate(name="prepare", description="Phase 0: 檢查連線 + 識別框架 + 建測試日誌目錄")
 TaskCreate(name="tool_discovery", description="Phase 1: 提取所有 tools + 自動分類 + 產生清單")
 TaskCreate(name="run_unit_tests", description="Phase 2: 執行單元測試（逐一呼叫 tools）")
+TaskCreate(name="check_idle_cpu", description="Phase 2.5: 量 server 閒置 60 秒的 CPU，門檻 0.01%（#119）")
 TaskCreate(name="generate_report", description="Phase 3: 產生測試報告 + 儲存")
 ```
 
@@ -201,6 +202,19 @@ delete_events_batch (刪除所有)
 
 ---
 
+## Phase 2.5: 閒置 CPU（#119）
+
+工具都正常的 server 仍然可能一直用 CPU。用 `claude mcp get <名稱>` 印出的啟動指令另外開一份來量，不要量測試中的那一份：
+
+```bash
+xcrun swift "${CLAUDE_PLUGIN_ROOT:?}/scripts/check-cpu.swift" --mcp -- <執行檔> [參數…]
+echo "exit: $?"
+```
+
+結束碼 0 是通過；1 是超過 0.01%，記為失敗，照 `${CLAUDE_PLUGIN_ROOT}/docs/idle-cpu.md` 寫出原因；2 是沒有量到，照實寫，不算通過。
+
+---
+
 ## Phase 3: 測試報告
 
 ### Step 1: 產生報告
@@ -223,6 +237,7 @@ Generated: <timestamp>
 - 測試通過: <pass>
 - 測試失敗: <fail>
 - 覆蓋率: <pass/n * 100>%
+- 閒置 CPU: <check-cpu 印出的那一行>
 
 ## 測試結果
 

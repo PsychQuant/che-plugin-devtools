@@ -9,11 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 閒置 CPU 的檢查（#119）。`scripts/check-cpu.swift` 啟動程式、不要它做事、量 60 秒的 CPU 時間，連同它啟動的子程式。門檻：MCP Server 是一顆核心的 0.01%，因為每個開著的 session 各啟動一份；其他是 0.1%。沒有量到以 2 結束，不算通過。標準、理由與找原因的方法在 `docs/idle-cpu.md`。
+- `mcp-check-cpu`、`cli-check-cpu`、`app-check-cpu`：平常單獨檢查用（#119）。
+- `.harness-release.json` 的 `idle`：`one-release.sh prepare` 會量列出的程式，超過或沒量到就不準備發布；沒有這個設定時會說沒有量。使用者看過結果決定照樣發布時用 `--accept-idle-cpu`（#119）。
 - `mcp-update`：把既有 MCP Server 的 protocol、SDK 與依賴升到最新，不加功能。做到開好 PR 為止，合併與發布另外問；最低系統提高時先問。Claude 可以自行啟動（#116）。
 
 ### Changed
 
+- `mcp-new-app`、`mcp-update`、`mcp-test`、`mcp-deploy`、`cli-deploy`、`app-deploy` 都會量閒置的 CPU，發布的三個沒過就停下（#119）。
+- `mcp-new-app`、`cli-new-app` 的範本不再寫任何依賴的版本，建立時現查；MCP SDK 的寫法用 livedocs 讀官方 README，沒有 livedocs 時用 WebFetch。Swift 的專案改用 `che-mcp-kit-swift`（swift-sdk 1.x、Swift 6 模式）（#119）。
+- `mcp-update` 先讀官方 README 再查版本：套件改名後，舊名稱仍然查得到「最新版」（#119）。
 - `mcp-upgrade` 只管專案結構與新功能，依賴與 protocol 的部分移到 `mcp-update`。`deps` 參數因此移除。與 `plugin-update`／`plugin-upgrade` 同一種分法：update 是升版，upgrade 是加能力（#116）。
+
+### Fixed
+
+- `mcp-new-app` 的 Swift 範本鎖在 swift-sdk 0.10，新專案一開始就每 10 ms 問一次標準輸入。Python 範本配目前的 `mcp` 2.x 無法啟動；TypeScript 範本用的是已經改名的 `@modelcontextprotocol/sdk`（#119）。
 
 ### Removed
 

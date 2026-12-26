@@ -4,7 +4,7 @@ description: |
   互動式建立新 MCP Server 專案骨架，支援 Swift / Python / TypeScript：收集專案資訊、建立目錄結構、設定 git 與 MCPB 打包配置。
   與鄰近 skill 的分工：建好之後用 mcp-deploy 編譯發布到 GitHub Release、用 mcp-publish 上架到官方 MCP Registry。需要 Developer ID 簽章的走 mcp-sign-pipeline。
 argument-hint: [project-name]
-allowed-tools: Write, Read, Bash(mkdir:*), Bash(git:*), Bash(chmod:*), Bash(swift:*), Bash(npm:*), Bash(python:*), Glob, AskUserQuestion
+allowed-tools: Write, Read, Bash(mkdir:*), Bash(git:*), Bash(chmod:*), Bash(swift:*), Bash(xcrun:*), Bash(npm:*), Bash(npx:*), Bash(node:*), Bash(python:*), Bash(uv:*), Bash(gh:*), Glob, WebFetch, AskUserQuestion, mcp__plugin_livedocs_livedocs__latest_version, mcp__plugin_livedocs_livedocs__fetch_docs
 disable-model-invocation: true
 ---
 
@@ -26,8 +26,10 @@ disable-model-invocation: true
 
 ```
 TaskCreate(name="collect_info", description="Phase 0: 確認專案名稱 + 收集資訊 + 確認位置")
+TaskCreate(name="look_up_current", description="Phase 0.5: 用 livedocs 讀官方 README，查套件名稱、最新版本與寫法")
 TaskCreate(name="create_structure", description="Phase 1: 建立專案結構（Package.swift + Sources + Tests + mcpb）")
 TaskCreate(name="setup_git_and_mcpb", description="Phase 2: Git init + .gitignore + .gitattributes + mcpb/manifest + PRIVACY + README + CHANGELOG + LICENSE")
+TaskCreate(name="check_idle_cpu", description="Phase 2.5: 建置骨架，量閒置 60 秒的 CPU，門檻 0.01%（#119）")
 TaskCreate(name="report", description="Phase 3: 完成報告")
 ```
 
@@ -64,6 +66,24 @@ TaskCreate(name="report", description="Phase 3: 完成報告")
 
 ---
 
+## Phase 0.5: 現查版本與寫法
+
+**這個 skill 不寫任何依賴的版本號，也不憑記憶寫 SDK 的 API。** 兩者都會過期，而且過期時看不出來：套件改名之後，舊名稱仍然查得到「最新版」。所以順序固定，先讀官方 README，再查版本：
+
+| 語言 | 官方 README | 套件 |
+|---|---|---|
+| Swift | `https://raw.githubusercontent.com/PsychQuant/che-mcp-kit-swift/main/README.md` | 它帶入官方的 swift-sdk |
+| Python | `https://raw.githubusercontent.com/modelcontextprotocol/python-sdk/main/README.md` | README 的安裝指令寫的那一個 |
+| TypeScript | `https://raw.githubusercontent.com/modelcontextprotocol/typescript-sdk/main/README.md` | README 的安裝指令寫的那一個 |
+
+1. 用 livedocs 的 `fetch_docs` 讀 README。確認讀到的是目前的穩定版，不是預覽版；README 說套件改名或換了主版本時，照它說的。
+2. 記下：套件名稱、最低的語言版本、最小的 server 範例。
+3. 版本：Python 與 TypeScript 由 `uv add`、`npm install` 自己選最新的，不用填。Swift 要填進 `Package.swift`，見 A2。要確認時用 livedocs 的 `latest_version`。
+
+沒有安裝 livedocs 時，README 改用 WebFetch 讀。兩種都讀不到就停下來告訴使用者，不要照記憶寫。
+
+---
+
 ## Phase 1: 建立專案結構
 
 根據選擇的語言，建立對應的專案結構。
@@ -88,23 +108,32 @@ mkdir -p {project-path}/Tests/{ProjectName}Tests
 
 #### A2: Package.swift
 
+SDK 由 [che-mcp-kit-swift](https://github.com/PsychQuant/che-mcp-kit-swift) 帶入，專案不直接依賴 swift-sdk。三個值現查，不沿用別的專案的：
+
+```bash
+KIT=$(gh api repos/PsychQuant/che-mcp-kit-swift/releases/latest --jq .tag_name) && echo "kit-version: ${KIT#v}"
+gh api "repos/PsychQuant/che-mcp-kit-swift/contents/Package.swift?ref=$KIT" -H 'Accept: application/vnd.github.raw' | grep -E 'swift-tools-version|\.macOS'
+```
+
+`{tools-version}` 與 `{macos}` 用第二個指令印出的值：專案的最低需求不能比它低。
+
 ```swift
-// swift-tools-version: 5.9
+// swift-tools-version: {tools-version}
 import PackageDescription
 
 let package = Package(
     name: "{ProjectName}",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v{macos})],
     products: [
         .library(name: "{ProjectName}Core", targets: ["{ProjectName}Core"])
     ],
     dependencies: [
-        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "0.10.2")
+        .package(url: "https://github.com/PsychQuant/che-mcp-kit-swift.git", .upToNextMinor(from: "{kit-version}"))
     ],
     targets: [
         .target(
             name: "{ProjectName}Core",
-            dependencies: [.product(name: "MCP", package: "swift-sdk")],
+            dependencies: [.product(name: "CheMCPKit", package: "che-mcp-kit-swift")],
             path: "Sources/{ProjectName}Core"
         ),
         .executableTarget(
@@ -121,100 +150,86 @@ let package = Package(
 )
 ```
 
+以下的程式是架構的範例。和 Phase 0.5 讀到的 README 不同時，以 README 為準；建置不過時讀它指向的升級指南，不要退回舊版。
+
 #### A3: main.swift
 
 ```swift
 // Sources/{ProjectName}/main.swift
-import Foundation
 import {ProjectName}Core
 
-do {
-    let server = try await {ProjectName}Server()
-    try await server.run()
-} catch {
-    fputs("Error: \(error)\n", stderr)
-    exit(1)
-}
+await {ProjectName}Server().run()
 ```
 
 #### A4: Server.swift
 
 ```swift
 // Sources/{ProjectName}Core/Server.swift
-import Foundation
-import MCP
+import CheMCPKit
 
-public class {ProjectName}Server {
-    private let server: Server
-    private let transport: StdioTransport
-    private let tools: [Tool]
+/// An actor: requests can arrive at the same time, and tools take turns between their `await`s.
+public actor {ProjectName}Server {
+    private let server = Server(
+        name: "{project-name}",
+        version: "0.1.0",
+        capabilities: .init(tools: .init())
+    )
 
-    public init() async throws {
-        tools = Self.defineTools()
+    public init() {}
 
-        server = Server(
-            name: "{project-name}",
-            version: "0.1.0",
-            capabilities: .init(tools: .init())
-        )
-
-        transport = StdioTransport()
-        await registerHandlers()
-    }
-
-    public func run() async throws {
-        try await server.start(transport: transport)
-        await server.waitUntilCompleted()
+    /// Serves standard input and output until the input ends, and then ends the process.
+    public func run() async -> Never {
+        await server.setHandler(for: ListTools.self) { _, _ in
+            ListTools.Result(tools: Self.tools)
+        }
+        await server.setHandler(for: CallTool.self) { params, _ in
+            try await self.call(params)
+        }
+        await StdioServer.run(server)
     }
 
     // MARK: - Tool Definitions
 
-    private static func defineTools() -> [Tool] {
-        [
-            Tool(
-                name: "hello_world",
-                description: "A simple hello world tool",
-                inputSchema: .object([
-                    "type": .string("object"),
-                    "properties": .object([
-                        "name": .object([
-                            "type": .string("string"),
-                            "description": .string("Name to greet")
-                        ])
-                    ]),
-                    "required": .array([])
-                ])
-            )
-        ]
-    }
+    static let tools: [Tool] = [
+        Tool(
+            name: "hello_world",
+            description: "A simple hello world tool",
+            inputSchema: .object([
+                "type": .string("object"),
+                "properties": .object([
+                    "name": .object([
+                        "type": .string("string"),
+                        "description": .string("Name to greet")
+                    ])
+                ]),
+                "required": .array([])
+            ])
+        )
+    ]
 
-    // MARK: - Handler Registration
+    // MARK: - Tool Calls
 
-    private func registerHandlers() async {
-        await server.withMethodHandler(ListTools.self) { _ in
-            ListTools.Result(tools: self.tools)
-        }
-
-        await server.withMethodHandler(CallTool.self) { params in
-            try await self.handleToolCall(params)
-        }
-    }
-
-    private func handleToolCall(_ params: CallTool.Request) async throws -> CallTool.Result {
+    func call(_ params: CallTool.Parameters) async throws -> CallTool.Result {
         switch params.name {
         case "hello_world":
-            let name = (params.arguments?["name"] as? String) ?? "World"
-            return CallTool.Result(
-                content: [.text("Hello, \(name)!")],
-                isError: false
-            )
+            let name = params.arguments?["name"]?.stringValue ?? "World"
+            return CallTool.Result(content: [.text("Hello, \(name)!")], isError: false)
         default:
-            return CallTool.Result(
-                content: [.text("Unknown tool: \(params.name)")],
-                isError: true
-            )
+            return CallTool.Result(content: [.text("Unknown tool: \(params.name)")], isError: true)
         }
     }
+}
+```
+
+#### A5: 測試
+
+```swift
+// Tests/{ProjectName}Tests/ServerTests.swift
+import Testing
+@testable import {ProjectName}Core
+
+@Test func toolsAreListed() {
+    #expect({ProjectName}Server.tools.map(\.name) == ["hello_world"])
 }
 ```
 
@@ -230,6 +245,8 @@ mkdir -p {project-path}/src/{project_name}
 
 #### B2: pyproject.toml
 
+`requires-python` 用 README 寫的最低版本。`dependencies` 留空，由後面的 `uv add` 填：
+
 ```toml
 [build-system]
 requires = ["hatchling"]
@@ -239,80 +256,27 @@ build-backend = "hatchling.build"
 name = "{project-name}"
 version = "0.1.0"
 description = "{description}"
-requires-python = ">=3.10"
-dependencies = [
-    "mcp>=1.0.0",
-]
+requires-python = ">={README 寫的最低版本}"
+dependencies = []
 
 [project.scripts]
-{project-name} = "{project_name}:main"
+{project-name} = "{project_name}.server:main"
 ```
 
-#### B3: __init__.py
-
-```python
-# src/{project_name}/__init__.py
-from .server import main
-
-__all__ = ["main"]
+```bash
+cd {project-path} && touch src/{project_name}/__init__.py      # 先有這個檔案，uv add 才建得出專案
+uv add <README 寫的套件>     # 沒有 uv 時：pip install，再把裝到的版本寫成下限
 ```
 
-#### B4: __main__.py
+#### B3: server.py
 
-```python
-# src/{project_name}/__main__.py
-from .server import main
+`src/{project_name}/__main__.py` 匯入 `server.main` 並執行它。
 
-if __name__ == "__main__":
-    main()
-```
+`src/{project_name}/server.py` 照 README 最小的 server 範例寫，不要用這裡沒有寫出來的記憶。內容要有：
 
-#### B5: server.py
-
-```python
-# src/{project_name}/server.py
-import asyncio
-from mcp.server import Server
-from mcp.server.stdio import stdio_server
-from mcp.types import Tool, TextContent
-
-app = Server("{project-name}")
-
-@app.list_tools()
-async def list_tools() -> list[Tool]:
-    return [
-        Tool(
-            name="hello_world",
-            description="A simple hello world tool",
-            inputSchema={
-                "type": "object",
-                "properties": {
-                    "name": {
-                        "type": "string",
-                        "description": "Name to greet"
-                    }
-                },
-                "required": []
-            }
-        )
-    ]
-
-@app.call_tool()
-async def call_tool(name: str, arguments: dict) -> list[TextContent]:
-    if name == "hello_world":
-        greeting_name = arguments.get("name", "World")
-        return [TextContent(type="text", text="Hello, " + greeting_name + "!")]
-    raise ValueError("Unknown tool: " + name)
-
-def main():
-    async def run():
-        async with stdio_server() as (read_stream, write_stream):
-            await app.run(read_stream, write_stream, app.create_initialization_options())
-    asyncio.run(run())
-
-if __name__ == "__main__":
-    main()
-```
+- 名稱是 `{project-name}` 的 server，走標準輸入輸出
+- 一個 `hello_world` 工具：選填的文字參數 `name`，回覆 `Hello, <name>!`，沒給時用 `World`
+- `main()` 函式，啟動 server
 
 ---
 
@@ -326,6 +290,8 @@ mkdir -p {project-path}/src
 
 #### C2: package.json
 
+依賴不寫在這裡，下一步由 `npm install` 填：
+
 ```json
 {
   "name": "{project-name}",
@@ -336,82 +302,23 @@ mkdir -p {project-path}/src
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js"
-  },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.0.0"
-  },
-  "devDependencies": {
-    "typescript": "^5.0.0",
-    "@types/node": "^20.0.0"
   }
 }
 ```
 
-#### C3: tsconfig.json
-
-```json
-{
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "node",
-    "outDir": "./dist",
-    "rootDir": "./src",
-    "strict": true,
-    "esModuleInterop": true,
-    "skipLibCheck": true
-  },
-  "include": ["src/**/*"]
-}
+```bash
+cd {project-path} && npm install <README 寫的套件> <README 的範例用到的其他套件> && npm install -D typescript @types/node
+npx tsc --init --rootDir src --outDir dist --module nodenext --target es2023 --strict --skipLibCheck
 ```
 
-#### C4: index.ts
+`tsconfig.json` 由裝到的 `tsc` 產生，選項才會跟著它的版本。產生的 `types` 是空的時候，加上 `"node"`。
 
-```typescript
-// src/index.ts
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+#### C3: index.ts
 
-const server = new Server(
-  { name: "{project-name}", version: "0.1.0" },
-  { capabilities: { tools: {} } }
-);
+`src/index.ts` 照 README 最小的 server 範例寫，不要用這裡沒有寫出來的記憶。內容要有：
 
-server.setRequestHandler(ListToolsRequestSchema, async () => ({
-  tools: [
-    {
-      name: "hello_world",
-      description: "A simple hello world tool",
-      inputSchema: {
-        type: "object",
-        properties: {
-          name: { type: "string", description: "Name to greet" }
-        },
-        required: []
-      }
-    }
-  ]
-}));
-
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
-  if (request.params.name === "hello_world") {
-    const name = (request.params.arguments as any)?.name || "World";
-    return { content: [{ type: "text", text: "Hello, " + name + "!" }] };
-  }
-  throw new Error("Unknown tool: " + request.params.name);
-});
-
-async function main() {
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-}
-
-main().catch(console.error);
-```
+- 名稱是 `{project-name}`、版本 `0.1.0` 的 server，走標準輸入輸出
+- 一個 `hello_world` 工具：選填的文字參數 `name`，回覆 `Hello, <name>!`，沒給時用 `World`
 
 ---
 
@@ -603,6 +510,19 @@ SOFTWARE.
 
 ---
 
+## Phase 2.5: 建置並量閒置 CPU（#119）
+
+每個開著的 session 各啟動一份 server，所以一開始就要是安靜的。骨架還沒有功能，這時超過門檻，原因就在 SDK 的版本或傳輸層。照所選的語言建置，再量：
+
+```bash
+xcrun swift "${CLAUDE_PLUGIN_ROOT:?}/scripts/check-cpu.swift" --mcp -- <建置出來的執行檔，或啟動指令>
+echo "exit: $?"
+```
+
+結束碼 1 時照 `${CLAUDE_PLUGIN_ROOT}/docs/idle-cpu.md` 找原因並修好，再往下。結束碼 2 是沒有量到（多半是骨架啟動失敗），先修好啟動。把印出的那一行寫進完成報告。
+
+---
+
 ## Phase 3: 完成報告
 
 ### 顯示建立的檔案清單
@@ -647,7 +567,8 @@ SOFTWARE.
    - macOS 26 的 TCC 不再對 ad-hoc 簽章的 binary 開放 permission dialog；若要 outside-MAS distribution 必須走 Developer ID + hardened runtime + notarization
    - 此 skill 會自動把 `scripts/sign-and-notarize.sh` + `Makefile release-signed` + `Sources/<Target>/Entitlements.plist` + README + CHANGELOG 補進你新建的 MCP
    - 純檔案 I/O / HTTP / 字串處理 MCP 不需要（簽章只影響 Gatekeeper warning，不影響功能）
-4. **部署**：使用 `/harness-devtools:mcp-deploy`
+4. **加計時器、輪詢或背景工作之後**，用 `/harness-devtools:mcp-check-cpu` 再量一次
+5. **部署**：使用 `/harness-devtools:mcp-deploy`
    - 會自動編譯、打包 .mcpb、發布到 GitHub Release
    - 若已裝 sign-pipeline，可用 `make release-signed` 跑 signed release（macOS 26 必要）
 ```

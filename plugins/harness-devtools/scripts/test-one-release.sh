@@ -96,6 +96,11 @@ bad_conf "a file outside the repository" 'c["version_files"][0]["path"] = "../x"
 bad_conf "a text that is there twice" 'open("'"$T"'/w/src.swift", "a").write("let current = \"1.2.0\"\n")' "has 2 places"
 bad_conf "an asset that is a path" 'c["assets"] = ["../x"]' "list of different file names"
 
+bad_conf "idle names a file that is not an asset" 'c["idle"] = [{"asset": "x", "as": "mcp"}]' 'an entry of "idle"'
+bad_conf "idle has both a file and a command" 'c["idle"] = [{"asset": "ToolMCP", "command": ["x"], "as": "mcp"}]' 'an entry of "idle"'
+bad_conf "idle measures for no time" 'c["idle"] = [{"asset": "ToolMCP", "as": "mcp", "seconds": 0}]' '"seconds" in "idle"'
+bad_conf "idle does not say how to start it" 'c["idle"] = [{"asset": "ToolMCP"}]' 'an entry of "idle"'
+
 echo "== plan"
 fresh; run plan;                           want "a fix is a patch step" 0 "next: 1.2.1"
 want "…and the change is listed" 0 "fix: a skill"
@@ -113,6 +118,7 @@ if [ "$PART" = prepare ]; then
 echo "== prepare"
 fresh; BEFORE=$(main_of); run prepare;     want "ready" 0 "RELEASE: ready — v1.2.1"
 want "…and what publish will do is said" 0 "pushes the tag v1.2.1, publishes ToolMCP ToolMCP.sha256 on o/tool, and pushes main"
+want "nothing is named in idle: that is said" 0 "idle: not measured"
 K=refs/harness-release/v1.2.1
 is "the number is in the program" "$(W show $K:src.swift | grep -c '"1.2.1"')" 1
 is "the number is in the plugin" "$(W show $K:plugins/tool/.claude-plugin/plugin.json | grep -c '"version": "1.2.1"')" 1
@@ -151,6 +157,44 @@ is "…and it is not dropped" "$(W log -1 --format=%s)" "fix: meanwhile"
 fresh; building "echo more >> src.swift; git commit -qam 'fix: meanwhile'"; run prepare; want "…also when that commit has more in the same file" 3 "Do not push it before you set it back to 1.2.0"
 fresh; sed -i '' 's/"test": "[^"]*"/"test": "mv .harness-release.json ..\/away"/' "$T/w/.harness-release.json"; W commit -qam "fix: conf"; W push -q origin main; run prepare
 want "the configuration cannot be read when build is due: stopped, not skipped" 1 "build could not be read"
+# A server in Python: quiet, busy after tools/list, or one that does not start.
+serves() { # <what it does after tools/list, or before it starts> <the entry of idle>
+  fresh; cat > "$T/server" <<P
+#!/usr/bin/env python3
+import json, sys
+$3
+for line in open(0, "rb", buffering=0):
+    m = json.loads(line)
+    if "id" in m: print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": {}}), flush=True)
+    if m["method"] == "tools/list":
+        $1
+P
+  python3 - "$T/w/.harness-release.json" "$2" <<'P'
+import json, sys
+c = json.load(open(sys.argv[1])); c["idle"] = [{"seconds": 2, **e} for e in json.loads(sys.argv[2])]; c["build"] = 'cp ../server "$RELEASE_OUT/ToolMCP"; echo sum > "$RELEASE_OUT/ToolMCP.sha256"'
+json.dump(c, open(sys.argv[1], "w"))
+P
+  W commit -qam "fix: conf"; W push -q origin main; run prepare "${@:4}"; }
+I='[{"asset": "ToolMCP", "as": "mcp"}]'
+serves pass "$I" "";                       want "a server that is quiet while idle" 0 "RELEASE: ready"
+want "…and its number is shown" 0 "of a core while idle"
+serves "while True: pass" "$I" "";         want "a server that uses the processor while idle: refused" 3 "ToolMCP uses the processor while idle"
+same_as_before "…and the branch and the files are as before"
+serves pass "$I" "sys.exit('no key')";     want "a server that does not start: not measured is no pass" 1 "could not be measured"
+want "…and its own words are shown" 1 "no key"
+serves pass '[{"asset": "ToolMCP", "as": "run", "arguments": ["serve", "a b"]}]' "assert sys.argv[1:] == ['serve', 'a b'], sys.argv"; want "another program, with its arguments" 0 "RELEASE: ready"
+serves pass '[{"asset": "ToolMCP", "as": "run", "arguments": ["", "x", ""]}]' "assert sys.argv[1:] == ['', 'x', ''], sys.argv"; want "…also when one is empty" 0 "RELEASE: ready"
+serves pass "$I" "open('cache.db', 'w').write('x')"; want "a server that writes into its folder" 0 "RELEASE: ready"
+is "…leaves nothing in the repository" "$(W status --porcelain)" ""
+serves pass '[{"command": ["python3", "tool.py", "a b"], "as": "mcp"}]' ""; want "a command that is not there" 1 "could not be measured"
+fresh; cp "$T/server" "$T/w/tool.py"; W add -A; python3 - "$T/w/.harness-release.json" <<'P'
+import json, sys
+c = json.load(open(sys.argv[1])); c["idle"] = [{"command": ["python3", "tool.py"], "as": "mcp", "seconds": 2}, {"command": ["cat"], "as": "run", "seconds": 2}]; json.dump(c, open(sys.argv[1], "w"))
+P
+W commit -qam "fix: conf"; W push -q origin main; run prepare; want "a server that is no file of the release, and a second entry" 0 "RELEASE: ready"
+is "…both were measured" "$(printf '%s\n' "$OUT" | grep -c 'of a core while idle')" 2
+serves "while True: pass" "$I" "" --accept-idle-cpu; want "a user who has seen the number goes on" 0 "RELEASE: ready"
+want "…and it is said" 0 "ToolMCP is accepted as it is"
 fresh; run prepare --version 1.2.0;        want "a number that is released: refused" 3 "tag v1.2.0 already"
 fresh; run prepare --version 1.1.9;        want "a lower number: refused" 3 "not above every number in use"
 fresh; run prepare --version 3.0.0;        want "a number that was chosen" 0 "v3.0.0"

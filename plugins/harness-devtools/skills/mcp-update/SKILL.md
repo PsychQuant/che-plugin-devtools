@@ -6,7 +6,7 @@ description: |
   防止的失敗：protocol 出了新版而 server 停在舊版；SDK 的缺陷早就修好，自己的 server 還帶著它。
   要加功能或改善結構用 mcp-upgrade；裝新版 binary 用 mcp-install；發布用 mcp-deploy。
 argument-hint: "[project-path]"
-allowed-tools: Read, Write, Edit, Bash, Grep, Glob, WebFetch, AskUserQuestion, TaskCreate, TaskUpdate
+allowed-tools: Read, Write, Edit, Bash, Grep, Glob, WebFetch, AskUserQuestion, TaskCreate, TaskUpdate, mcp__plugin_livedocs_livedocs__latest_version, mcp__plugin_livedocs_livedocs__fetch_docs
 ---
 
 # MCP Update — 把 MCP Server 升到最新版
@@ -36,11 +36,13 @@ TaskCreate(name="report", description="Phase 5: 版本前後、行為變更、�
 
 ## Phase 1: 現在的版本與最新的版本
 
+**先用 livedocs 讀 SDK 的官方 README，再查版本。** 套件會改名：舊名稱仍然查得到「最新版」，但那條線已經不再加新功能。README 的位置在 `mcp-new-app` 的 Phase 0.5。版本用 livedocs 的 `latest_version`；沒有 livedocs、或是 Swift 套件時用下表的指令。
+
 | 語言 | 現在的 | 最新的 |
 |---|---|---|
 | Swift | `Package.swift` 的要求與 `Package.resolved` 的實際版本 | `gh release list --repo modelcontextprotocol/swift-sdk -L 5` |
 | Python | `pyproject.toml` | `pip index versions mcp` |
-| TypeScript | `package.json` | `npm view @modelcontextprotocol/sdk version` |
+| TypeScript | `package.json` | `npm view <README 寫的套件> version` |
 
 其他依賴用同樣的方法查。不在這裡寫版本號，寫了就會過期。
 
@@ -143,7 +145,7 @@ MENTIONS=$(printf '%s' "$HITS" | grep -c . || true)   # `|| true`：無匹配時
 ## Phase 3: 升版
 
 1. **先看有沒有人在做**：這個 repo 與共用套件的 open issue、PR、分支。有的話先協調，不重做。
-2. **先跑一次現在的測試**，記下結果。本來就失敗的，不算在這次頭上。
+2. **先跑一次現在的測試**，記下結果。本來就失敗的，不算在這次頭上。同時建置現在的 release 版，用 Phase 4 的指令量一次閒置的 CPU，把那一行記下來；升版後就量不到舊的了。
 3. 開分支，改版本要求，讀 SDK 的升級指南再改程式。跨大版本時照指南改名，不憑記憶：
 
    ```bash
@@ -160,12 +162,18 @@ MENTIONS=$(printf '%s' "$HITS" | grep -c . || true)   # `|| true`：無匹配時
 
 - **新版 protocol**：`server/discover` 列出最新版，帶著 `_meta` 版本的 `tools/list` 有回答。
 - **舊版 protocol**：`initialize` 之後 `tools/list` 有回答。還有 client 在用舊版。
-- **閒置**：一段時間沒有輸入時，程式不該醒來。舊版 SDK 會輪詢 stdin，每個 session 各開一份，加起來很可觀。
+- **閒置**：用下面的指令量 60 秒，超過 0.01% 就照 `${CLAUDE_PLUGIN_ROOT}/docs/idle-cpu.md` 找原因，修好再往下。結束碼 2 是沒有量到，不是通過。舊版 SDK 會輪詢 stdin，每個 session 各開一份，加起來很可觀。
 - **結束**：輸入關閉之後，已讀進來的請求都有回答，程式以 0 結束。
+
+```bash
+xcrun swift "${CLAUDE_PLUGIN_ROOT:?}/scripts/check-cpu.swift" --mcp -- <release 建置的執行檔>
+echo "exit: $?"
+```
 
 ## Phase 5: 回報
 
 - 每一項的版本：之前、之後、來源與查詢日期
+- 閒置 CPU：升版前（Phase 3 第 2 步）與升版後（Phase 4）各一行
 - 使用者或 client 會注意到的行為變更
 - 測了什麼、沒測什麼
 - 要使用者決定的：最低系統、合併、發布（`/harness-devtools:mcp-deploy`）

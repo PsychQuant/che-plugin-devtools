@@ -27,13 +27,13 @@ on:
 
 jobs:
   build:
-    runs-on: macos-14  # 或對應平台
+    runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@<目前的主版本>   # gh api repos/actions/checkout/releases/latest --jq .tag_name
       - name: Build release binary
         run: swift build -c release --product MyMCPBinary
       - name: Upload to release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@<目前的主版本>
         with:
           files: .build/release/MyMCPBinary
 ```
